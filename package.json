@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "db:seed": "tsx prisma/seed.ts",
-    "verify:workflow-engine": "tsx scripts/verify-workflow-engine.ts"
+    "verify:workflow-engine": "tsx scripts/verify-workflow-engine.ts",
+    "verify:sipgate-sync": "tsx scripts/verify-sipgate-sync.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

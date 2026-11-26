@@ -32,6 +32,9 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# ...except the documented template, which has no secrets and is meant to
+# be committed (README setup steps depend on it existing in the repo).
+!.env.example
 
 # vercel
 .vercel

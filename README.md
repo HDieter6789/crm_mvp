@@ -140,6 +140,14 @@ verifiziert:
 5. `npx tsx scripts/verify-workflow-engine.ts` — eigenständiges
    Verifikationsskript für die reine Workflow-Engine-Logik **ohne Datenbank**
    (siehe unten). ✅ 22/22 Assertions bestanden.
+6. `npx tsx scripts/verify-sipgate-sync.ts` — Rufnummer-Normalisierung und
+   die Zuordnungs-/Idempotenz-Logik des sipgate-Syncs gegen einen simulierten
+   Datensatz (kein echtes DB), **plus** ein echter Live-Aufruf gegen
+   `api.sipgate.com` mit einem realen Personal Access Token. ✅ 15/15
+   Assertions bestanden; das Live-Konto hatte zum Testzeitpunkt 0
+   Anruf-Einträge (neuer/ungenutzter Account), daher ist die genaue
+   Feldstruktur eines echten, nicht-leeren Eintrags noch unbestätigt — siehe
+   Kommentar in `client.ts`.
 
 **Was dadurch NICHT bewiesen ist** und eine echte Datenbank braucht:
 
@@ -219,6 +227,19 @@ Tatsächliche Ausgabe beim Ausführen: **22 passed, 0 failed.**
 - Datenmodell-Einstellungsseite (Custom Fields anlegen/auflisten).
 - Cmd+K-Befehlspalette (echte Navigation + Live-Kontaktsuche, kein
   Dekorationselement).
+- **sipgate-Anruf-Historien-Sync** (`src/server/integrations/sipgate/`):
+  echter REST-Client gegen `GET https://api.sipgate.com/v2/history`
+  (Personal-Access-Token-Auth), Rufnummer-Abgleich gegen `Person.phone`,
+  idempotenter Upsert in `SipgateCallLog`, gespiegelter `Call`-Datensatz bei
+  Treffer (taucht automatisch in der Kontakt-Timeline auf). Manuell
+  anstoßbar über die Seite „Integrationen“. Hinweis: `/v3/history` (sipgates
+  eigene Doku) lieferte bei diesem Account 404 — `/v2/history` ist der
+  tatsächlich funktionierende Endpunkt, siehe Kommentar in `client.ts`. Die
+  separate sipgate-Option, einen eigenen MCP-Server
+  (`https://api.sipgate.com/mcp`, "Conversation Intelligence") an einen
+  KI-Assistenten anzubinden, ist davon unabhängig und wird hier nicht
+  genutzt — das ist ein anderes Produkt für ad-hoc-Abfragen durch einen
+  Assistenten, kein Baustein für diese Anwendung.
 
 **Bewusst als Platzhalter/Stub markiert (mit `// TODO(next step)`-Kommentar
 im jeweiligen File):**
@@ -248,6 +269,9 @@ im jeweiligen File):**
   URL-Referenz).
 - **BullMQ-Sequenz-Worker**, der Sequenzschritte tatsächlich zeitgesteuert
   verschickt.
+- **Zeitgesteuerte sipgate-Synchronisation**: aktuell nur manueller Button
+  auf der Integrationen-Seite, kein Cron/BullMQ-Job, der automatisch
+  regelmäßig synchronisiert.
 - **Echter ERP-Endpunkt** (aktuell nur strukturiertes Payload-Logging +
   optionaler generischer Webhook-POST).
 - **Visueller Drag-and-Drop-Workflow-Builder** — aktuell ein strukturiertes

@@ -10,6 +10,7 @@ import {
   Repeat,
   Workflow,
   Settings,
+  Phone,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +22,7 @@ const navItems = [
   { href: "/sequences", label: "Sequenzen", icon: Repeat },
   { href: "/workflows", label: "Workflows", icon: Workflow },
   { href: "/settings/data-model", label: "Datenmodell", icon: Settings },
+  { href: "/settings/integrations", label: "Integrationen", icon: Phone },
 ];
 
 export function Sidebar() {

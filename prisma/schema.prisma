@@ -119,6 +119,7 @@ model Person {
   pageViews           PageView[]
   tasks               Task[]               @relation("PersonTasks")
   calls               Call[]
+  sipgateCallLogs     SipgateCallLog[]
   sequenceEnrollments SequenceEnrollment[]
 
   @@index([companyId])
@@ -478,20 +479,21 @@ enum CallDirection {
 /// See src/components/dialer/PowerDialerBar.tsx `initiateTwilioCall()` for
 /// the corresponding stub on the frontend side.
 model Call {
-  id              String        @id @default(cuid())
+  id              String          @id @default(cuid())
   personId        String
-  person          Person        @relation(fields: [personId], references: [id])
+  person          Person          @relation(fields: [personId], references: [id])
   dealId          String?
-  deal            Deal?         @relation(fields: [dealId], references: [id])
+  deal            Deal?           @relation(fields: [dealId], references: [id])
   direction       CallDirection
-  durationSeconds Int           @default(0)
+  durationSeconds Int             @default(0)
   recordingUrl    String?
   transcript      String?
   summary         String?
-  voicemailLeft   Boolean       @default(false)
+  voicemailLeft   Boolean         @default(false)
   madeById        String?
-  madeBy          User?         @relation(fields: [madeById], references: [id])
-  createdAt       DateTime      @default(now())
+  madeBy          User?           @relation(fields: [madeById], references: [id])
+  createdAt       DateTime        @default(now())
+  sipgateCallLog  SipgateCallLog?
 
   @@index([personId])
   @@index([dealId])
@@ -563,4 +565,38 @@ model ErpExportLog {
 
   @@index([dealId])
   @@index([status])
+}
+
+// -----------------------------------------------------------------------------
+// sipgate call history sync (read-only, GET /v2/history)
+// -----------------------------------------------------------------------------
+
+enum SipgateCallDirection {
+  INCOMING
+  OUTGOING
+  MISSED
+}
+
+/// One synced row per sipgate history entry. `sipgateId` is sipgate's own
+/// event id and is unique, so re-running the sync is idempotent (upsert, not
+/// insert). When the counterpart number matches an existing Person.phone, a
+/// mirrored `Call` row is also created (see src/server/integrations/sipgate)
+/// so it appears in that Person's existing activity timeline for free.
+/// Unmatched numbers are kept here so a human can later link or convert them.
+model SipgateCallLog {
+  id              String               @id @default(cuid())
+  sipgateId       String               @unique
+  direction       SipgateCallDirection
+  counterpartRaw  String
+  counterpartE164 String?
+  startedAt       DateTime
+  durationSeconds Int                  @default(0)
+  personId        String?
+  person          Person?              @relation(fields: [personId], references: [id])
+  mirroredCallId  String?              @unique
+  mirroredCall    Call?                @relation(fields: [mirroredCallId], references: [id])
+  syncedAt        DateTime             @default(now())
+
+  @@index([personId])
+  @@index([startedAt])
 }

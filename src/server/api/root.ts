@@ -13,6 +13,7 @@ import { sequenceRouter } from "./routers/sequence";
 import { documentRouter } from "./routers/document";
 import { validationRuleRouter } from "./routers/validationRule";
 import { dashboardRouter } from "./routers/dashboard";
+import { sipgateRouter } from "./routers/sipgate";
 
 export const appRouter = createTRPCRouter({
   auth: authRouter,
@@ -29,6 +30,7 @@ export const appRouter = createTRPCRouter({
   document: documentRouter,
   validationRule: validationRuleRouter,
   dashboard: dashboardRouter,
+  sipgate: sipgateRouter,
 });
 
 export type AppRouter = typeof appRouter;
