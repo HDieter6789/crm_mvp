@@ -1,0 +1,566 @@
+// =============================================================================
+// NextGen CRM — Prisma schema
+// =============================================================================
+// This schema is the main deliverable of the project foundation. It models:
+//  - Core flexible objects (Company, Person, Deal) + a user-defined custom
+//    field system (CustomObjectDefinition / CustomFieldDefinition / CustomFieldValue)
+//  - A validation rule engine (ValidationRule)
+//  - A unified activity timeline (ActivityEvent, PageView, Call, Task, Document)
+//  - Lead scoring (LeadScoreRule + Person.leadScore)
+//  - Saved/smart views incl. Power Dialer lists (SmartView)
+//  - An event-driven workflow engine (WorkflowDefinition -> actions)
+//  - Outbound sequences / cadences (Sequence, SequenceStep, SequenceEnrollment)
+//  - A power-dialer call log (Call) with placeholders for future Twilio/OpenAI wiring
+//  - A dual-write / ERP export log (ErpExportLog)
+//
+// Design notes (see README.md for the longer version):
+//
+// 1) Polymorphic associations: Prisma has no native polymorphic relation, so
+//    tables that can attach to more than one entity type (ActivityEvent,
+//    CustomFieldValue, Task, Document, PageView) use an `entityType` enum +
+//    `entityId` string pair instead of several nullable foreign keys. This is
+//    the standard, widely-used Prisma workaround for polymorphism. It trades
+//    DB-level referential integrity for flexibility (new entity types don't
+//    require schema/FK changes) — integrity for these links is enforced in
+//    the tRPC/service layer, not by the database. Every such table has a
+//    `@@index([entityType, entityId])` for efficient timeline/lookup queries.
+//
+// 2) CustomFieldValue storage: rather than one big untyped JSON blob, each
+//    value is stored in a column that matches its declared
+//    CustomFieldDefinition.type (valueText / valueNumber / valueDate /
+//    valueBoolean), plus a `valueJson` fallback used for RELATION values
+//    (stores the related record's id, or an array of ids for to-many
+//    relations) and for FORMULA results that are richer than a scalar. This
+//    keeps simple values queryable/sortable/indexable at the DB level while
+//    still letting admins define arbitrary fields without migrations.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Auth / Users
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  ADMIN
+  SALES_MANAGER
+  SALES_REP
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  role         UserRole @default(SALES_REP)
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedSmartViews   SmartView[]
+  assignedTasks     Task[]
+  uploadedDocuments Document[]
+  outboundCalls     Call[]
+  createdWorkflows  WorkflowDefinition[]
+
+  @@index([email])
+}
+
+// -----------------------------------------------------------------------------
+// Shared enums used by polymorphic "link to one of several entities" tables
+// -----------------------------------------------------------------------------
+
+enum CrmEntityType {
+  COMPANY
+  PERSON
+  DEAL
+}
+
+// -----------------------------------------------------------------------------
+// Core flexible objects: Company, Person, Deal
+// -----------------------------------------------------------------------------
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  domain    String?  @unique
+  industry  String?
+  website   String?
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  people Person[]
+  deals  Deal[]
+
+  @@index([name])
+}
+
+model Person {
+  id        String   @id @default(cuid())
+  firstName String
+  lastName  String
+  email     String?  @unique
+  phone     String?
+  jobTitle  String?
+  leadScore Int      @default(0)
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  deals               Deal[]
+  pageViews           PageView[]
+  tasks               Task[]               @relation("PersonTasks")
+  calls               Call[]
+  sequenceEnrollments SequenceEnrollment[]
+
+  @@index([companyId])
+  @@index([email])
+  @@index([leadScore])
+}
+
+enum DealStage {
+  LEAD
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+model Deal {
+  id        String    @id @default(cuid())
+  title     String
+  amount    Float
+  stage     DealStage @default(LEAD)
+  companyId String?
+  company   Company?  @relation(fields: [companyId], references: [id])
+  personId  String?
+  person    Person?   @relation(fields: [personId], references: [id])
+  closedAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  calls              Call[]
+  onboardingProjects OnboardingProject[]
+  erpExportLogs      ErpExportLog[]
+
+  @@index([companyId])
+  @@index([personId])
+  @@index([stage])
+}
+
+// -----------------------------------------------------------------------------
+// Custom object / custom field system
+// -----------------------------------------------------------------------------
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  DATE
+  BOOLEAN
+  RELATION
+  FORMULA
+}
+
+/// A user-defined object type. Out of scope for this step is actually
+/// instantiating records of a custom object type generically (there is no
+/// generic "CustomObjectRecord" table yet) — this models the *definition*
+/// of a new object type an admin could create, e.g. "Property" or "Ticket".
+/// Wiring a generic record table/UI for fully custom objects (not just
+/// custom *fields* on Company/Person/Deal) is a next-step item, see README.
+model CustomObjectDefinition {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  label       String
+  description String?
+  createdAt   DateTime @default(now())
+
+  fieldDefinitions CustomFieldDefinition[]
+}
+
+model CustomFieldDefinition {
+  id              String                  @id @default(cuid())
+  fieldKey        String
+  label           String
+  type            CustomFieldType
+  /// Which built-in entity this field applies to. Also allows attaching a
+  /// custom field to a CustomObjectDefinition instead, via customObjectId.
+  appliesToEntity CrmEntityType?
+  customObjectId  String?
+  customObject    CustomObjectDefinition? @relation(fields: [customObjectId], references: [id])
+
+  /// Only used when type = FORMULA: a small expression string, e.g.
+  /// "amount * 0.1". Evaluated by the (not-yet-built) formula engine —
+  /// out of scope for this step, this column just reserves the data model.
+  formulaExpression String?
+
+  /// Free-form JSON configuration, e.g. for RELATION fields:
+  /// { "targetEntity": "COMPANY" } or { "targetEntity": "PERSON", "many": true }
+  config Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  values CustomFieldValue[]
+
+  @@unique([fieldKey, appliesToEntity, customObjectId])
+  @@index([appliesToEntity])
+}
+
+model CustomFieldValue {
+  id                String                @id @default(cuid())
+  fieldDefinitionId String
+  fieldDefinition   CustomFieldDefinition @relation(fields: [fieldDefinitionId], references: [id], onDelete: Cascade)
+
+  /// Polymorphic target — see schema-level note at the top of this file.
+  entityType CrmEntityType
+  entityId   String
+
+  valueText    String?
+  valueNumber  Float?
+  valueDate    DateTime?
+  valueBoolean Boolean?
+  /// Fallback for RELATION (stores related id / id array) and complex
+  /// FORMULA results.
+  valueJson    Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([fieldDefinitionId, entityType, entityId])
+  @@index([entityType, entityId])
+}
+
+// -----------------------------------------------------------------------------
+// Validation rules
+// -----------------------------------------------------------------------------
+
+/// Business rules such as "Deal > 50000 requires Entscheider (decision maker)
+/// filled". `ruleExpression` holds a structured condition as JSON, shaped the
+/// same way as WorkflowDefinition conditions (array of {field, operator,
+/// value}), so both are evaluated by compatible logic
+/// (see src/server/validation/engine.ts and src/server/workflow-engine/engine.ts).
+model ValidationRule {
+  id             String        @id @default(cuid())
+  entityType     CrmEntityType
+  description    String
+  /// Array of { field, operator, value } condition objects. A rule is
+  /// VIOLATED when every condition in the array evaluates to true AND the
+  /// field named in `requiresField` (if set) is empty — see engine.ts.
+  ruleExpression Json
+  /// Optional: the field that must be non-empty for the rule to pass once
+  /// ruleExpression matches. Kept separate from ruleExpression so the engine
+  /// doesn't need a dedicated "isEmpty" operator.
+  requiresField  String?
+  errorMessage   String
+  isActive       Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+
+  @@index([entityType])
+}
+
+// -----------------------------------------------------------------------------
+// Unified activity timeline: PageView + ActivityEvent
+// -----------------------------------------------------------------------------
+
+/// Anonymous website tracking events, identified retroactively. See
+/// src/app/api/track/route.ts (TODO stub) for the ingestion endpoint this
+/// feeds — not implemented yet in this step.
+model PageView {
+  id        String   @id @default(cuid())
+  visitorId String
+  url       String
+  personId  String?
+  person    Person?  @relation(fields: [personId], references: [id])
+  timestamp DateTime @default(now())
+
+  @@index([visitorId])
+  @@index([personId])
+}
+
+enum ActivityEventType {
+  PAGE_VIEW
+  EMAIL
+  CALL
+  NOTE
+  DEAL_UPDATE
+  FORM_SUBMIT
+}
+
+/// The backbone of the contact timeline shown in the split-screen lead view.
+/// Polymorphic — see schema-level note at the top of this file.
+model ActivityEvent {
+  id         String            @id @default(cuid())
+  type       ActivityEventType
+  entityType CrmEntityType
+  entityId   String
+  payload    Json
+  createdAt  DateTime          @default(now())
+
+  @@index([entityType, entityId, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// Lead scoring
+// -----------------------------------------------------------------------------
+
+model LeadScoreRule {
+  id          String            @id @default(cuid())
+  eventType   ActivityEventType
+  points      Int
+  description String
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+
+  @@index([eventType])
+}
+
+// -----------------------------------------------------------------------------
+// Smart Views (saved filters), incl. Power Dialer lists
+// -----------------------------------------------------------------------------
+
+model SmartView {
+  id                String        @id @default(cuid())
+  name              String
+  entityType        CrmEntityType
+  /// Structured filter description, e.g.
+  /// { "and": [{ "field": "leadScore", "operator": "greaterThan", "value": 50 }] }
+  filterConfig      Json
+  ownerId           String
+  owner             User          @relation(fields: [ownerId], references: [id])
+  isPowerDialerList Boolean       @default(false)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([ownerId])
+}
+
+// -----------------------------------------------------------------------------
+// Workflow engine
+// -----------------------------------------------------------------------------
+
+/// Backs src/server/workflow-engine/engine.ts. `conditions` and `actions` are
+/// plain JSON arrays rather than relational tables so new condition/action
+/// shapes don't require migrations — they are validated/typed in the engine
+/// (see Condition / WorkflowAction types there), not at the DB layer.
+model WorkflowDefinition {
+  id            String        @id @default(cuid())
+  name          String
+  triggerEntity CrmEntityType
+  /// e.g. "STATUS_CHANGED". Kept as a free-form string (not an enum) so new
+  /// trigger events can be added by the engine without a migration.
+  triggerEvent  String
+  /// Array of { field, operator, value }
+  conditions    Json
+  /// Array of { type, config }
+  actions       Json
+  isActive      Boolean       @default(true)
+  createdById   String?
+  createdBy     User?         @relation(fields: [createdById], references: [id])
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([triggerEntity, triggerEvent, isActive])
+}
+
+// -----------------------------------------------------------------------------
+// Tasks (polymorphic: Person / Deal / Company)
+// -----------------------------------------------------------------------------
+
+model Task {
+  id           String    @id @default(cuid())
+  title        String
+  dueDate      DateTime?
+  done         Boolean   @default(false)
+  assignedToId String?
+  assignedTo   User?     @relation(fields: [assignedToId], references: [id])
+
+  /// Polymorphic target — see schema-level note at the top of this file.
+  relatedEntityType CrmEntityType?
+  relatedEntityId   String?
+
+  /// Convenience relation used by the split-screen Person detail view's
+  /// "open tasks" list; kept in addition to the generic polymorphic pair
+  /// above so Prisma can eagerly include a person's tasks without a raw
+  /// query. For Deal/Company-linked tasks, relatedEntityType/Id is used.
+  personId String?
+  person   Person? @relation("PersonTasks", fields: [personId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([relatedEntityType, relatedEntityId])
+  @@index([assignedToId])
+  @@index([personId])
+}
+
+// -----------------------------------------------------------------------------
+// Sequences (outbound cadences)
+// -----------------------------------------------------------------------------
+
+enum SequenceChannel {
+  EMAIL
+  LINKEDIN
+  SMS
+  CALL
+}
+
+model Sequence {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  steps       SequenceStep[]
+  enrollments SequenceEnrollment[]
+}
+
+model SequenceStep {
+  id         String          @id @default(cuid())
+  sequenceId String
+  sequence   Sequence        @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  dayOffset  Int
+  channel    SequenceChannel
+  /// Email body / LinkedIn message / SMS text / call script, depending on channel.
+  content    String
+
+  @@index([sequenceId])
+}
+
+enum SequenceEnrollmentStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+}
+
+model SequenceEnrollment {
+  id               String                   @id @default(cuid())
+  sequenceId       String
+  sequence         Sequence                 @relation(fields: [sequenceId], references: [id])
+  personId         String
+  person           Person                   @relation(fields: [personId], references: [id])
+  currentStepIndex Int                      @default(0)
+  status           SequenceEnrollmentStatus @default(ACTIVE)
+  /// e.g. "reply_detected" — set when auto-paused because the lead replied.
+  /// TODO(next step): populated by the (not-yet-built) IMAP reply-detection
+  /// sync; nothing currently writes to this field automatically.
+  pausedReason     String?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  @@unique([sequenceId, personId])
+  @@index([personId])
+  @@index([status])
+}
+
+// -----------------------------------------------------------------------------
+// Power dialer call log
+// -----------------------------------------------------------------------------
+
+enum CallDirection {
+  INBOUND
+  OUTBOUND
+}
+
+/// Call log for the power dialer. Fields are ready for a future Twilio Voice
+/// + OpenAI integration, but that wiring is NOT implemented in this step:
+///  - recordingUrl: would be populated by a Twilio recording-status webhook
+///  - transcript / summary: would be populated by an OpenAI transcription +
+///    summarization job run against the recording
+/// See src/components/dialer/PowerDialerBar.tsx `initiateTwilioCall()` for
+/// the corresponding stub on the frontend side.
+model Call {
+  id              String        @id @default(cuid())
+  personId        String
+  person          Person        @relation(fields: [personId], references: [id])
+  dealId          String?
+  deal            Deal?         @relation(fields: [dealId], references: [id])
+  direction       CallDirection
+  durationSeconds Int           @default(0)
+  recordingUrl    String?
+  transcript      String?
+  summary         String?
+  voicemailLeft   Boolean       @default(false)
+  madeById        String?
+  madeBy          User?         @relation(fields: [madeById], references: [id])
+  createdAt       DateTime      @default(now())
+
+  @@index([personId])
+  @@index([dealId])
+  @@index([createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// Documents (external links only — no blobs in the DB)
+// -----------------------------------------------------------------------------
+
+/// Represents a reference to a file stored in S3/SharePoint/etc. The actual
+/// upload flow (presigned URL issuance, SharePoint Graph API wiring) is a
+/// TODO(next step) — see src/server/api/routers/document.ts.
+model Document {
+  id          String @id @default(cuid())
+  filename    String
+  externalUrl String
+
+  /// Polymorphic target — see schema-level note at the top of this file.
+  entityType CrmEntityType
+  entityId   String
+
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+// -----------------------------------------------------------------------------
+// Onboarding project (created by the workflow engine on Deal CLOSED_WON)
+// -----------------------------------------------------------------------------
+
+model OnboardingProject {
+  id        String   @id @default(cuid())
+  name      String
+  dealId    String
+  deal      Deal     @relation(fields: [dealId], references: [id])
+  status    String   @default("NOT_STARTED")
+  createdAt DateTime @default(now())
+
+  @@index([dealId])
+}
+
+// -----------------------------------------------------------------------------
+// ERP export log (dual-write pattern on CLOSED_WON)
+// -----------------------------------------------------------------------------
+
+enum ErpExportStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+/// Represents the dual-write pattern fired when a Deal reaches CLOSED_WON:
+/// a structured payload is built and logged here, and a webhook POST is
+/// attempted against ERP_WEBHOOK_URL if that env var is configured. No real
+/// ERP system is called — see src/server/workflow-engine/actions/sendWebhook.ts.
+model ErpExportLog {
+  id             String          @id @default(cuid())
+  dealId         String
+  deal           Deal            @relation(fields: [dealId], references: [id])
+  payloadJson    Json
+  webhookUrl     String?
+  status         ErpExportStatus @default(PENDING)
+  sentAt         DateTime?
+  responseStatus Int?
+  createdAt      DateTime        @default(now())
+
+  @@index([dealId])
+  @@index([status])
+}

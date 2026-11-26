@@ -1,0 +1,34 @@
+import type { ActionExecutor } from "../types";
+
+/**
+ * Creates a record as a side effect of a workflow. Only `OnboardingProject`
+ * is implemented for real right now (the brief's example: Deal closes won
+ * -> create an onboarding project). The registry pattern (see
+ * actionRegistry.ts) makes adding further models straightforward later.
+ */
+export const createRecord: ActionExecutor = async (config, ctx) => {
+  const model = typeof config.model === "string" ? config.model : undefined;
+
+  if (model === "OnboardingProject") {
+    if (ctx.entity !== "DEAL") {
+      console.warn(
+        `[workflow-engine] createRecord(OnboardingProject) triggered for a non-Deal entity (${ctx.entity}) — skipping.`
+      );
+      return;
+    }
+    const dealTitle =
+      typeof ctx.after.title === "string" ? ctx.after.title : ctx.entityId;
+    await ctx.db.onboardingProject.create({
+      data: {
+        name: `Onboarding: ${dealTitle}`,
+        dealId: ctx.entityId,
+        status: "NOT_STARTED",
+      },
+    });
+    return;
+  }
+
+  console.warn(
+    `[workflow-engine] createRecord action configured with unsupported model "${model}" — nothing created.`
+  );
+};

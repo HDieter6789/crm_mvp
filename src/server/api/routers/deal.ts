@@ -1,0 +1,161 @@
+import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import {
+  assertValid,
+  buildEntityStateWithCustomFields,
+  ValidationError,
+} from "@/server/validation/engine";
+import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
+import { exportDealToErp } from "@/server/erp/exportDeal";
+import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
+
+const dealStageSchema = z.enum([
+  "LEAD",
+  "QUALIFIED",
+  "PROPOSAL",
+  "NEGOTIATION",
+  "CLOSED_WON",
+  "CLOSED_LOST",
+]);
+
+const customFieldsSchema = z
+  .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+  .optional();
+
+const dealInput = z.object({
+  title: z.string().min(1),
+  amount: z.number().nonnegative(),
+  stage: dealStageSchema.default("LEAD"),
+  companyId: z.string().optional(),
+  personId: z.string().optional(),
+  /**
+   * Optional custom field values submitted alongside the core deal, keyed
+   * by fieldKey, e.g. `{ decisionMaker: "Jane Doe" }`. Validated together
+   * with the core fields (see ValidationRule example: "Deal > 50000
+   * requires decisionMaker filled") and persisted via
+   * upsertCustomFieldValuesByKey after the deal is saved.
+   */
+  customFields: customFieldsSchema,
+});
+
+async function runDealValidation(
+  db: Parameters<typeof assertValid>[0],
+  state: Record<string, unknown>,
+  customFields: Record<string, unknown> | undefined
+) {
+  try {
+    await assertValid(db, "DEAL", buildEntityStateWithCustomFields(state, customFields));
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    }
+    throw err;
+  }
+}
+
+export const dealRouter = createTRPCRouter({
+  list: publicProcedure.query(({ ctx }) =>
+    ctx.db.deal.findMany({
+      include: { company: true, person: true },
+      orderBy: { createdAt: "desc" },
+    })
+  ),
+
+  /** Deals grouped by stage, shaped for the kanban board. */
+  kanbanBoard: publicProcedure.query(async ({ ctx }) => {
+    const deals = await ctx.db.deal.findMany({
+      include: { company: true, person: true },
+      orderBy: { updatedAt: "desc" },
+    });
+    const stages = [
+      "LEAD",
+      "QUALIFIED",
+      "PROPOSAL",
+      "NEGOTIATION",
+      "CLOSED_WON",
+      "CLOSED_LOST",
+    ] as const;
+    return stages.map((stage) => ({
+      stage,
+      deals: deals.filter((d) => d.stage === stage),
+    }));
+  }),
+
+  getById: publicProcedure.input(z.string()).query(({ ctx, input }) =>
+    ctx.db.deal.findUniqueOrThrow({
+      where: { id: input },
+      include: { company: true, person: true },
+    })
+  ),
+
+  create: protectedProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
+    const { customFields, ...core } = input;
+    await runDealValidation(ctx.db, core, customFields);
+
+    const deal = await ctx.db.deal.create({ data: core });
+
+    if (customFields) {
+      await upsertCustomFieldValuesByKey(ctx.db, "DEAL", deal.id, customFields);
+    }
+
+    return deal;
+  }),
+
+  /**
+   * Updates a deal. When `stage` changes, this:
+   *  1. Re-runs ValidationRules against the merged state (e.g. "Deal > 50000
+   *     requires decision maker").
+   *  2. Fires `runWorkflowsForEvent` with event "STATUS_CHANGED" so active
+   *     WorkflowDefinitions can react (see src/server/workflow-engine).
+   *  3. If the new stage is CLOSED_WON, triggers the ERP dual-write log
+   *     (src/server/erp/exportDeal.ts).
+   */
+  update: protectedProcedure
+    .input(dealInput.partial().extend({ id: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const { customFields, ...core } = input;
+      const before = await ctx.db.deal.findUniqueOrThrow({
+        where: { id: input.id },
+      });
+
+      const merged = { ...before, ...core };
+      await runDealValidation(ctx.db, merged, customFields);
+
+      const after = await ctx.db.deal.update({
+        where: { id: input.id },
+        data: {
+          title: core.title,
+          amount: core.amount,
+          stage: core.stage,
+          companyId: core.companyId,
+          personId: core.personId,
+          closedAt:
+            core.stage === "CLOSED_WON" || core.stage === "CLOSED_LOST"
+              ? new Date()
+              : core.stage
+                ? null
+                : undefined,
+        },
+      });
+
+      if (customFields) {
+        await upsertCustomFieldValuesByKey(ctx.db, "DEAL", after.id, customFields);
+      }
+
+      if (core.stage && core.stage !== before.stage) {
+        await runWorkflowsForEvent(ctx.db, {
+          entity: "DEAL",
+          event: "STATUS_CHANGED",
+          before: before as unknown as Record<string, unknown>,
+          after: after as unknown as Record<string, unknown> & { id: string },
+        });
+
+        if (after.stage === "CLOSED_WON") {
+          await exportDealToErp(ctx.db, after);
+        }
+      }
+
+      return after;
+    }),
+});

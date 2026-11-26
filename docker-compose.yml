@@ -1,0 +1,30 @@
+# Local PostgreSQL for development. Requires Docker Desktop (free).
+#   docker compose up -d
+#
+# Matches the DATABASE_URL in .env.example / .env:
+#   postgresql://nextgen_crm:nextgen_crm_dev_password@localhost:5432/nextgen_crm?schema=public
+#
+# Data is persisted in the named volume `nextgen_crm_pgdata` across restarts.
+# To fully reset: `docker compose down -v`
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: nextgen-crm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nextgen_crm
+      POSTGRES_PASSWORD: nextgen_crm_dev_password
+      POSTGRES_DB: nextgen_crm
+    ports:
+      - "5432:5432"
+    volumes:
+      - nextgen_crm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nextgen_crm -d nextgen_crm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  nextgen_crm_pgdata:
