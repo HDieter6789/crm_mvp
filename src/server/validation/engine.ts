@@ -2,20 +2,29 @@ import type { PrismaClient, CrmEntityType } from "@prisma/client";
 import { evaluateConditions, type Condition } from "@/lib/conditions";
 
 /**
- * Merges a base entity state (the core model columns, e.g. a Deal row) with
- * custom field values submitted in the same request, keyed by `fieldKey` so
- * ValidationRule.requiresField (and conditions) can reference either a core
- * column (e.g. "amount") or a custom field (e.g. "decisionMaker") by the
- * same flat name. Does NOT read already-persisted CustomFieldValue rows —
- * only what's explicitly passed as `customFields` on this request — so
- * create and update behave the same way (no chicken-and-egg problem where a
- * brand-new record could never satisfy a "requires field" rule).
+ * Builds the flat entity state used for validation, keyed by column name /
+ * `fieldKey`, so ValidationRule.requiresField (and conditions) can reference
+ * either a core column (e.g. "amount") or a custom field (e.g.
+ * "decisionMaker") by the same name.
+ *
+ * Precedence (later wins):
+ *   1. `persistedCustomFields` — already-stored CustomFieldValue rows (see
+ *      src/server/customFields/loadByKey.ts). Only passed on update; create
+ *      has none, so a new record is validated purely on its request payload.
+ *   2. `customFields` from the request — overrides persisted values,
+ *      including explicit `null` / `""`, which clears the field (so a
+ *      "requires field" rule fires again).
+ *   3. `base` — the core model columns (e.g. the merged Deal row). Core
+ *      columns always win: a custom field sharing a core column's name must
+ *      not mask the value that is actually written (e.g. a custom "amount"
+ *      bypassing the "amount > 50000" rule).
  */
 export function buildEntityStateWithCustomFields(
   base: Record<string, unknown>,
-  customFields?: Record<string, unknown>
+  customFields?: Record<string, unknown>,
+  persistedCustomFields?: Record<string, unknown>
 ): Record<string, unknown> {
-  return { ...base, ...(customFields ?? {}) };
+  return { ...(persistedCustomFields ?? {}), ...(customFields ?? {}), ...base };
 }
 
 export class ValidationError extends Error {
