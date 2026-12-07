@@ -559,26 +559,40 @@ test("Deal: bearbeiten (tRPC) + CLOSED_LOST über UI → kein ERP-Export", async
 });
 
 test("Deal > 50.000 €: Stage-Wechsel über UI (decisionMaker bereits gespeichert)", async () => {
-  // BUG: deal.update validates only the custom fields sent in the *same*
-  // request (buildEntityStateWithCustomFields ignores persisted values).
-  // The kanban StageSelect sends only {id, stage}, so for any deal > 50.000 €
-  // every stage change fails with "Bei einem Dealwert über 50.000 € muss der
-  // Entscheider (decisionMaker) angegeben werden." even though decisionMaker
-  // is stored. Large deals can never be moved (or won) via the UI, so the
-  // "Onboarding bei Gewinn eines Großdeals" workflow is unreachable from UI.
-  test.fail();
+  // Regression #8: the kanban StageSelect sends only {id, stage}; deal.update
+  // must validate against the persisted decisionMaker custom field.
   await gotoDeals();
   await setStageViaUi(dealBig.title, "QUALIFIED");
-  // Pins the failure reason: the validation toast shows up (this passes) …
-  await expect(page.getByText(/Entscheider \(decisionMaker\)/).first()).toBeVisible();
-  // … and the card never reaches the target column (this is the bug).
   await expect(
     kanbanColumn("QUALIFIED").locator('[data-slot="card"]').filter({ hasText: dealBig.title })
   ).toBeVisible({ timeout: 10_000 });
+  await expect.poll(async () => (await db.deal.findUnique({ where: { id: dealBig.id } }))?.stage).toBe("QUALIFIED");
+  await expect(page.getByText(/Entscheider \(decisionMaker\)/)).toHaveCount(0);
+});
+
+test("Deal > 50.000 €: decisionMaker per update leeren → 400 (tRPC)", async () => {
+  // Request values override persisted ones: explicitly clearing the
+  // decisionMaker must trigger the rule again.
+  try {
+    for (const value of [null, ""]) {
+      const res = await trpcMutation("deal.update", { id: dealBig.id, customFields: { decisionMaker: value } });
+      expect(res.status, `decisionMaker=${JSON.stringify(value)}`).toBe(400);
+      expect(res.error?.message).toMatch(/Entscheider \(decisionMaker\)/);
+    }
+    expect((await db.deal.findUnique({ where: { id: dealBig.id } }))?.stage).toBe("QUALIFIED");
+  } finally {
+    // Validation runs before any write, but restore defensively for later tests.
+    const res = await trpcMutation("deal.update", {
+      id: dealBig.id,
+      customFields: { decisionMaker: `${PREFIX} Entscheider` },
+    });
+    expect(res.status).toBe(200);
+  }
 });
 
 test("Deal > 50.000 € → CLOSED_WON (tRPC): Workflow Onboarding + Task + ERP-Export", async () => {
-  for (const stage of ["QUALIFIED", "PROPOSAL", "NEGOTIATION", "CLOSED_WON"] as const) {
+  // The deal is already in QUALIFIED (UI test above).
+  for (const stage of ["PROPOSAL", "NEGOTIATION", "CLOSED_WON"] as const) {
     const res = await trpcMutation("deal.update", {
       id: dealBig.id,
       stage,

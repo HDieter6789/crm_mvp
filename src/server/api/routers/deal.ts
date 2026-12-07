@@ -9,6 +9,7 @@ import {
 import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
 import { exportDealToErp } from "@/server/erp/exportDeal";
 import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
+import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
 
 const dealStageSchema = z.enum([
   "LEAD",
@@ -42,10 +43,15 @@ const dealInput = z.object({
 async function runDealValidation(
   db: Parameters<typeof assertValid>[0],
   state: Record<string, unknown>,
-  customFields: Record<string, unknown> | undefined
+  customFields: Record<string, unknown> | undefined,
+  persistedCustomFields?: Record<string, unknown>
 ) {
   try {
-    await assertValid(db, "DEAL", buildEntityStateWithCustomFields(state, customFields));
+    await assertValid(
+      db,
+      "DEAL",
+      buildEntityStateWithCustomFields(state, customFields, persistedCustomFields)
+    );
   } catch (err) {
     if (err instanceof ValidationError) {
       throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
@@ -104,8 +110,10 @@ export const dealRouter = createTRPCRouter({
 
   /**
    * Updates a deal. When `stage` changes, this:
-   *  1. Re-runs ValidationRules against the merged state (e.g. "Deal > 50000
-   *     requires decision maker").
+   *  1. Re-runs ValidationRules against the merged state — stored row +
+   *     persisted custom field values, overlaid with the request (e.g. "Deal
+   *     > 50000 requires decision maker"; a kanban move sending only
+   *     {id, stage} still sees the stored decisionMaker).
    *  2. Fires `runWorkflowsForEvent` with event "STATUS_CHANGED" so active
    *     WorkflowDefinitions can react (see src/server/workflow-engine).
    *  3. If the new stage is CLOSED_WON, triggers the ERP dual-write log
@@ -119,8 +127,10 @@ export const dealRouter = createTRPCRouter({
         where: { id: input.id },
       });
 
+      const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "DEAL", input.id);
+
       const merged = { ...before, ...core };
-      await runDealValidation(ctx.db, merged, customFields);
+      await runDealValidation(ctx.db, merged, customFields, persistedCustomFields);
 
       const after = await ctx.db.deal.update({
         where: { id: input.id },
