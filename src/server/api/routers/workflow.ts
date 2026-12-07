@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 const conditionSchema = z.object({
   field: z.string().min(1),
@@ -14,7 +14,7 @@ const actionSchema = z.object({
 });
 
 export const workflowRouter = createTRPCRouter({
-  list: publicProcedure.query(({ ctx }) =>
+  list: protectedProcedure.query(({ ctx }) =>
     ctx.db.workflowDefinition.findMany({ orderBy: { createdAt: "desc" } })
   ),
 

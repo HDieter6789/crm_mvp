@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 const fieldTypeSchema = z.enum([
@@ -13,7 +13,7 @@ const fieldTypeSchema = z.enum([
 ]);
 
 export const customFieldRouter = createTRPCRouter({
-  listDefinitions: publicProcedure
+  listDefinitions: protectedProcedure
     .input(z.object({ appliesToEntity: entityTypeSchema.optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.customFieldDefinition.findMany({
@@ -54,7 +54,7 @@ export const customFieldRouter = createTRPCRouter({
       })
     ),
 
-  getValuesForEntity: publicProcedure
+  getValuesForEntity: protectedProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
     .query(async ({ ctx, input }) => {
       const [definitions, values] = await Promise.all([

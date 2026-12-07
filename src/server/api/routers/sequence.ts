@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 export const sequenceRouter = createTRPCRouter({
-  list: publicProcedure.query(({ ctx }) =>
+  list: protectedProcedure.query(({ ctx }) =>
     ctx.db.sequence.findMany({
       include: { steps: { orderBy: { dayOffset: "asc" } }, enrollments: true },
       orderBy: { createdAt: "desc" },

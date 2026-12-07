@@ -1,7 +1,7 @@
-import { createTRPCRouter, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 export const dashboardRouter = createTRPCRouter({
-  stats: publicProcedure.query(async ({ ctx }) => {
+  stats: protectedProcedure.query(async ({ ctx }) => {
     const [peopleCount, companyCount, openDealsCount, wonDealsAgg, openTasks] =
       await Promise.all([
         ctx.db.person.count(),
@@ -27,7 +27,7 @@ export const dashboardRouter = createTRPCRouter({
     };
   }),
 
-  recentActivity: publicProcedure.query(({ ctx }) =>
+  recentActivity: protectedProcedure.query(({ ctx }) =>
     ctx.db.activityEvent.findMany({
       orderBy: { createdAt: "desc" },
       take: 20,

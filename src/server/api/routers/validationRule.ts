@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 const conditionSchema = z.object({
@@ -10,7 +10,7 @@ const conditionSchema = z.object({
 });
 
 export const validationRuleRouter = createTRPCRouter({
-  list: publicProcedure.query(({ ctx }) =>
+  list: protectedProcedure.query(({ ctx }) =>
     ctx.db.validationRule.findMany({ orderBy: { createdAt: "desc" } })
   ),
 

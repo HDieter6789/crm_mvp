@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 export const callRouter = createTRPCRouter({
-  listForPerson: publicProcedure.input(z.string()).query(({ ctx, input }) =>
+  listForPerson: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
     ctx.db.call.findMany({
       where: { personId: input },
       orderBy: { createdAt: "desc" },

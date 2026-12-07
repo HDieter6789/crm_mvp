@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 
 export const taskRouter = createTRPCRouter({
-  listForEntity: publicProcedure
+  listForEntity: protectedProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
     .query(({ ctx, input }) =>
       ctx.db.task.findMany({

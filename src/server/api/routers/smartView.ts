@@ -1,12 +1,12 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 import { evaluateConditions, type Condition } from "@/lib/conditions";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 
 export const smartViewRouter = createTRPCRouter({
-  list: publicProcedure.query(({ ctx }) =>
+  list: protectedProcedure.query(({ ctx }) =>
     ctx.db.smartView.findMany({ orderBy: { createdAt: "desc" } })
   ),
 
@@ -50,7 +50,7 @@ export const smartViewRouter = createTRPCRouter({
    * fully supported (needed for the Power Dialer); Company/Deal smart views
    * currently return the unfiltered list as a simple fallback.
    */
-  getResults: publicProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getResults: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const view = await ctx.db.smartView.findUniqueOrThrow({ where: { id: input } });
     const conditions = (
       (view.filterConfig as { conditions?: Condition[] }).conditions ?? []
