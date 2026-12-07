@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 import { recalculatePersonLeadScore } from "@/server/leadScoring/engine";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
@@ -14,7 +14,7 @@ const eventTypeSchema = z.enum([
 ]);
 
 export const activityEventRouter = createTRPCRouter({
-  listForEntity: publicProcedure
+  listForEntity: protectedProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
     .query(({ ctx, input }) =>
       ctx.db.activityEvent.findMany({

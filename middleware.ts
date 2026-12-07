@@ -36,6 +36,7 @@ export const config = {
     "/deals/:path*",
     "/sequences/:path*",
     "/workflows/:path*",
+    "/smart-views/:path*",
     "/settings/:path*",
   ],
 };

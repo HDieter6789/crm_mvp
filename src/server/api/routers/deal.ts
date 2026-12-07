@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 import {
   assertValid,
   buildEntityStateWithCustomFields,
@@ -55,7 +55,7 @@ async function runDealValidation(
 }
 
 export const dealRouter = createTRPCRouter({
-  list: publicProcedure.query(({ ctx }) =>
+  list: protectedProcedure.query(({ ctx }) =>
     ctx.db.deal.findMany({
       include: { company: true, person: true },
       orderBy: { createdAt: "desc" },
@@ -63,7 +63,7 @@ export const dealRouter = createTRPCRouter({
   ),
 
   /** Deals grouped by stage, shaped for the kanban board. */
-  kanbanBoard: publicProcedure.query(async ({ ctx }) => {
+  kanbanBoard: protectedProcedure.query(async ({ ctx }) => {
     const deals = await ctx.db.deal.findMany({
       include: { company: true, person: true },
       orderBy: { updatedAt: "desc" },
@@ -82,7 +82,7 @@ export const dealRouter = createTRPCRouter({
     }));
   }),
 
-  getById: publicProcedure.input(z.string()).query(({ ctx, input }) =>
+  getById: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
     ctx.db.deal.findUniqueOrThrow({
       where: { id: input },
       include: { company: true, person: true },

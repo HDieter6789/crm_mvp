@@ -9,7 +9,8 @@
     "lint": "eslint",
     "db:seed": "tsx prisma/seed.ts",
     "verify:workflow-engine": "tsx scripts/verify-workflow-engine.ts",
-    "verify:sipgate-sync": "tsx scripts/verify-sipgate-sync.ts"
+    "verify:sipgate-sync": "tsx scripts/verify-sipgate-sync.ts",
+    "test:e2e": "playwright test"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -42,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",

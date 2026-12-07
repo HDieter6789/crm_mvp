@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
 
@@ -27,7 +27,7 @@ async function runValidation(
 }
 
 export const personRouter = createTRPCRouter({
-  list: publicProcedure
+  list: protectedProcedure
     .input(z.object({ search: z.string().optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.person.findMany({
@@ -46,7 +46,7 @@ export const personRouter = createTRPCRouter({
       })
     ),
 
-  getById: publicProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getById: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const person = await ctx.db.person.findUniqueOrThrow({
       where: { id: input },
       include: { company: true },
@@ -70,7 +70,7 @@ export const personRouter = createTRPCRouter({
    * src/components/contacts/ActivityTimeline.tsx) since the dataset per
    * contact is small.
    */
-  getTimeline: publicProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getTimeline: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const [events, calls, tasks] = await Promise.all([
       ctx.db.activityEvent.findMany({
         where: { entityType: "PERSON", entityId: input },

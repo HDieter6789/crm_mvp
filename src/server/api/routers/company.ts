@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure, publicProcedure } from "../trpc";
+import { createTRPCRouter, protectedProcedure } from "../trpc";
 import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
 
@@ -12,7 +12,7 @@ const companyInput = z.object({
 });
 
 export const companyRouter = createTRPCRouter({
-  list: publicProcedure
+  list: protectedProcedure
     .input(z.object({ search: z.string().optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.company.findMany({
@@ -24,7 +24,7 @@ export const companyRouter = createTRPCRouter({
       })
     ),
 
-  getById: publicProcedure.input(z.string()).query(({ ctx, input }) =>
+  getById: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
     ctx.db.company.findUniqueOrThrow({
       where: { id: input },
       include: { people: true, deals: true },
