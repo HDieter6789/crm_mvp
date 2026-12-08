@@ -11,7 +11,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // middleware.ts only verifies the JWT signature (Edge, no DB). The
+  // src/proxy.ts only verifies the JWT signature (no DB). The
   // revocation check against User.tokenVersion (#50) happens here for every
   // full page load; tRPC procedures check it again on each call.
   if (!(await getSession())) redirect("/login");

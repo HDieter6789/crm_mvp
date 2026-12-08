@@ -42,8 +42,9 @@ JWT-Setup** (`src/server/auth/`):
 - Passwort-Hashing mit `bcryptjs`.
 - Ein mit `jose` signierter JWT wird nach erfolgreichem Login in einem
   `httpOnly`-Cookie (`nextgen_crm_session`) gespeichert.
-- `middleware.ts` verifiziert das Cookie (Edge-Runtime, daher `jose` statt
-  Prisma) und leitet bei fehlender/ungültiger Session auf `/login` um.
+- `src/proxy.ts` (Next.js-16-Proxy, früher `middleware.ts`) verifiziert das
+  Cookie (nur Signatur via `jose`, kein Prisma) und leitet bei
+  fehlender/ungültiger Session auf `/login?from=…` um.
 - Der tRPC-Context liest die Session serverseitig erneut (`getSession()`)
   und stellt sie als `ctx.session` bereit; `protectedProcedure` erzwingt sie.
 - **Widerruf (#50):** Der JWT enthält den Claim `tv` = `User.tokenVersion`.
@@ -51,8 +52,8 @@ JWT-Setup** (`src/server/auth/`):
   `id, role, tokenVersion` des Users und lehnt den Token ab, wenn der User
   gelöscht ist oder `tv` abweicht (tRPC → 401, Dashboard-Seiten → `/login`).
   Die Rolle kommt dabei aus der DB, nicht aus dem Token. Kein Cache über
-  Requests hinweg. `middleware.ts` prüft weiterhin nur die Signatur (keine
-  DB auf der Edge) und ist damit nur eine Vorprüfung.
+  Requests hinweg. `src/proxy.ts` prüft weiterhin nur die Signatur (keine
+  DB-Abfrage im Proxy) und ist damit nur eine Vorprüfung.
 - **Logout beendet alle Sessions des Users:** `auth.logout` erhöht
   `tokenVersion` und löscht das Cookie. Dadurch werden *alle* bisher
   ausgestellten Tokens dieses Users ungültig, auch in anderen Browsern und

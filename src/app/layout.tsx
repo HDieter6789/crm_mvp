@@ -19,7 +19,12 @@ export const metadata: Metadata = {
   description: "Schlankes, selbst gebautes CRM-Fundament (Pipelines, Kontakte, Workflows).",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+// Explicit props instead of the global `LayoutProps<"/">` helper: that type
+// is only generated into .next/types by `next dev/build/typegen`, so
+// `npx tsc --noEmit` on a fresh checkout failed with TS2304.
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html
       lang="de"

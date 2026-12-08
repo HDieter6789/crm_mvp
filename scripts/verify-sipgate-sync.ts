@@ -60,7 +60,7 @@ function createMockDb(seedPeople: { id: string; phone: string }[]) {
 
   const db = {
     person: {
-      findMany: async (_args: unknown) =>
+      findMany: async () =>
         seedPeople.map((p) => ({ id: p.id, phone: p.phone })),
     },
     sipgateCallLog: {

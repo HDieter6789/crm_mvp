@@ -9,7 +9,7 @@ import { createTRPCContext } from "@/server/api/trpc";
  * avoiding an extra HTTP round-trip to /api/trpc for the initial render.
  * `cache()` de-dupes context creation (one session lookup) per request.
  * Only used by protected pages: a missing or revoked session (#50 — the
- * middleware only checks the JWT signature) redirects to /login instead of
+ * proxy only checks the JWT signature) redirects to /login instead of
  * failing the render with UNAUTHORIZED.
  *
  * Usage in a Server Component:
