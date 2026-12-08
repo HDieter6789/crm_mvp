@@ -8,6 +8,7 @@ import {
 } from "@/server/validation/engine";
 import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
 import { exportDealToErp } from "@/server/erp/exportDeal";
+import { describeError } from "@/server/describeError";
 import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
 
@@ -153,16 +154,28 @@ export const dealRouter = createTRPCRouter({
         await upsertCustomFieldValuesByKey(ctx.db, "DEAL", after.id, customFields);
       }
 
+      // The deal is persisted at this point, so workflows and the ERP export
+      // are side effects that must not fail the mutation or each other. Both
+      // functions log their own errors and never throw (ERP failures land in
+      // ErpExportLog as FAILED); the try/catch here only guards that contract.
       if (core.stage && core.stage !== before.stage) {
-        await runWorkflowsForEvent(ctx.db, {
-          entity: "DEAL",
-          event: "STATUS_CHANGED",
-          before: before as unknown as Record<string, unknown>,
-          after: after as unknown as Record<string, unknown> & { id: string },
-        });
+        try {
+          await runWorkflowsForEvent(ctx.db, {
+            entity: "DEAL",
+            event: "STATUS_CHANGED",
+            before: before as unknown as Record<string, unknown>,
+            after: after as unknown as Record<string, unknown> & { id: string },
+          });
+        } catch (err) {
+          console.error(`[deal.update] Workflows for deal ${after.id} failed: ${describeError(err)}`);
+        }
 
         if (after.stage === "CLOSED_WON") {
-          await exportDealToErp(ctx.db, after);
+          try {
+            await exportDealToErp(ctx.db, after);
+          } catch (err) {
+            console.error(`[deal.update] ERP export for deal ${after.id} failed: ${describeError(err)}`);
+          }
         }
       }
 

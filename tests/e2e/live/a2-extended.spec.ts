@@ -773,13 +773,13 @@ test("Workflow: deaktivieren über UI-Switch → feuert nicht mehr", async () =>
 });
 
 test("Workflow: fehlschlagende Aktion bricht Deal-Update nicht inkonsistent ab (ERP-Export erfolgt)", async () => {
-  // BUG (P1): deal.update writes the new stage first, then runs workflows and
+  // Was BUG (P1): deal.update writes the new stage first, then runs workflows and
   // only afterwards the ERP export — without a transaction or per-action
   // error isolation. A failing action (here assignTask with an unknown
   // assignedToId → FK violation) makes the request fail with HTTP 500 while
   // the deal is already persisted as CLOSED_WON, and the ERP export is
-  // skipped entirely: a won deal never reaches the ERP.
-  test.fail();
+  // skipped entirely: a won deal never reaches the ERP. Fixed in #23: each
+  // action is isolated in the engine and the ERP export runs independently.
   const res = await trpcMutation("workflow.create", {
     name: `${PREFIX} WF Fehler`,
     triggerEntity: "DEAL",

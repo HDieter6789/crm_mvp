@@ -1,4 +1,5 @@
 import type { Deal, PrismaClient } from "@prisma/client";
+import { describeError } from "@/server/describeError";
 
 const ERP_WEBHOOK_TIMEOUT_MS = 10_000;
 
@@ -20,21 +21,35 @@ export function buildErpPayload(deal: Deal) {
   };
 }
 
+/**
+ * Never throws: the export is a side effect of the deal update, so failures
+ * are recorded on the ErpExportLog row (status FAILED) and logged, but never
+ * propagate to the caller.
+ */
 export async function exportDealToErp(
   db: PrismaClient,
   deal: Deal
 ): Promise<void> {
   const webhookUrl = process.env.ERP_WEBHOOK_URL?.trim();
-  const payload = buildErpPayload(deal);
 
-  const log = await db.erpExportLog.create({
-    data: {
-      dealId: deal.id,
-      payloadJson: payload,
-      webhookUrl: webhookUrl || null,
-      status: "PENDING",
-    },
-  });
+  let log: { id: string };
+  let payload: ReturnType<typeof buildErpPayload>;
+  try {
+    payload = buildErpPayload(deal);
+    log = await db.erpExportLog.create({
+      data: {
+        dealId: deal.id,
+        payloadJson: payload,
+        webhookUrl: webhookUrl || null,
+        status: "PENDING",
+      },
+    });
+  } catch (err) {
+    console.error(
+      `[erp-export] Could not create ErpExportLog for deal ${deal.id} — export skipped: ${describeError(err)}`
+    );
+    return;
+  }
 
   if (!webhookUrl) {
     console.warn(
@@ -63,10 +78,16 @@ export async function exportDealToErp(
       },
     });
   } catch (err) {
-    console.warn(`[erp-export] Webhook POST to ${webhookUrl} failed:`, err);
-    await db.erpExportLog.update({
-      where: { id: log.id },
-      data: { status: "FAILED", sentAt: new Date() },
-    });
+    console.warn(`[erp-export] Webhook POST for deal ${deal.id} failed: ${describeError(err)}`);
+    try {
+      await db.erpExportLog.update({
+        where: { id: log.id },
+        data: { status: "FAILED", sentAt: new Date() },
+      });
+    } catch (updateErr) {
+      console.error(
+        `[erp-export] Could not mark ErpExportLog ${log.id} as FAILED: ${describeError(updateErr)}`
+      );
+    }
   }
 }
