@@ -1391,6 +1391,68 @@ for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
   });
 }
 
+for (const path of ["/workflows", "/smart-views", "/sequences"]) {
+  test(`Layout ${path} @390/1440: Formularfelder nicht abgeschnitten, kein horizontales Scrollen`, async () => {
+    // #34: at 390 px the workflow condition/action rows kept their fixed
+    // desktop columns, so fields were squeezed to a few px and cut off.
+    for (const width of [390, 1440]) {
+      const ctx = await context.browser()!.newContext({
+        baseURL: test.info().project.use.baseURL,
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        storageState: await context.storageState(),
+      });
+      try {
+        const p = await ctx.newPage();
+        track(p);
+        await p.goto(path);
+        await expect(p.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await p.waitForLoadState("networkidle");
+        await p.screenshot({ path: `/tmp/qa-layout${path.replace("/", "-")}-${width}.png`, fullPage: true });
+
+        const problems = await p.evaluate((viewport) => {
+          const out: string[] = [];
+          const label = (el: Element) =>
+            `${el.tagName.toLowerCase()}[${el.getAttribute("placeholder") ?? el.getAttribute("data-slot") ?? (el.textContent ?? "").trim().slice(0, 20)}]`;
+          const doc = document.documentElement;
+          if (doc.scrollWidth > viewport + 1) out.push(`page scrollWidth ${doc.scrollWidth} > ${viewport}`);
+          const controls = document.querySelectorAll(
+            'main input:not([type=hidden]), main textarea, main [data-slot="select-trigger"], main button'
+          );
+          for (const el of controls) {
+            const r = el.getBoundingClientRect();
+            // Not rendered, or a visually hidden form input (base-ui Select).
+            if (r.width <= 1 || r.height <= 1) continue;
+            if (r.left < -1 || r.right > viewport + 1) out.push(`${label(el)} outside viewport (${r.left}–${r.right})`);
+            const cardEl = el.closest('[data-slot="card"]');
+            if (cardEl) {
+              const c = cardEl.getBoundingClientRect();
+              if (r.left < c.left - 1 || r.right > c.right + 1) out.push(`${label(el)} wider than its card`);
+            }
+            if (el.matches("input:not([type=number]), textarea") && r.width < 100) {
+              out.push(`${label(el)} only ${Math.round(r.width)}px wide`);
+            }
+            if (el.matches("input, textarea") && el.scrollWidth > el.clientWidth + 1) {
+              out.push(`${label(el)} text cut off (${el.scrollWidth} > ${el.clientWidth})`);
+            }
+          }
+          for (const v of document.querySelectorAll('main [data-slot="select-value"]')) {
+            if (v.scrollWidth > v.clientWidth + 1) out.push(`select value "${v.textContent}" cut off`);
+          }
+          for (const t of document.querySelectorAll('main [data-slot="card-title"]')) {
+            const c = t.closest('[data-slot="card"]')!.getBoundingClientRect();
+            const r = t.getBoundingClientRect();
+            if (r.right > c.right + 1 || t.scrollWidth > t.clientWidth + 1) out.push(`card title "${t.textContent}" overflows`);
+          }
+          return out;
+        }, width);
+        expect(problems, `${path} @${width}`).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+}
+
 test("keine Konsolenfehler, keine pageerrors, keine HTTP-5xx im Browser", async () => {
   expect(consoleErrors, "console errors").toEqual([]);
   expect(serverErrors, "HTTP 5xx").toEqual([]);

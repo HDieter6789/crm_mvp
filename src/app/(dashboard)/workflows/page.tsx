@@ -130,7 +130,7 @@ export default function WorkflowsPage() {
                 value={triggerEntity}
                 onValueChange={(v) => setTriggerEntity(v as typeof triggerEntity)}
               >
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -151,7 +151,10 @@ export default function WorkflowsPage() {
           <div className="space-y-2">
             <Label>Bedingungen (alle müssen zutreffen)</Label>
             {conditions.map((c, i) => (
-              <div key={i} className="grid grid-cols-[1fr_160px_1fr_auto] gap-2">
+              <div
+                key={i}
+                className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 lg:grid-cols-[1fr_160px_1fr_auto] lg:border-0 lg:p-0"
+              >
                 <Input
                   placeholder="Feld (z. B. stage)"
                   value={c.field}
@@ -171,7 +174,7 @@ export default function WorkflowsPage() {
                     )
                   }
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -194,6 +197,8 @@ export default function WorkflowsPage() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label="Bedingung entfernen"
+                  className="justify-self-end"
                   onClick={() => setConditions((cs) => cs.filter((_, idx) => idx !== i))}
                 >
                   <Trash2 className="size-4" />
@@ -216,7 +221,10 @@ export default function WorkflowsPage() {
           <div className="space-y-2">
             <Label>Aktionen (werden in Reihenfolge ausgeführt)</Label>
             {actions.map((a, i) => (
-              <div key={i} className="grid grid-cols-[180px_1fr_auto] gap-2">
+              <div
+                key={i}
+                className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 sm:grid-cols-[180px_1fr_auto] sm:border-0 sm:p-0"
+              >
                 <Select
                   value={a.type}
                   onValueChange={(v) =>
@@ -227,7 +235,7 @@ export default function WorkflowsPage() {
                     )
                   }
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -250,6 +258,8 @@ export default function WorkflowsPage() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label="Aktion entfernen"
+                  className="justify-self-end"
                   onClick={() => setActions((as_) => as_.filter((_, idx) => idx !== i))}
                 >
                   <Trash2 className="size-4" />
