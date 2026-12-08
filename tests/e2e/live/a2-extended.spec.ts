@@ -1173,10 +1173,8 @@ test("Dokument: an QA-Person anhängen (tRPC) → listForEntity", async () => {
 });
 
 test("Dokument: javascript:-URL wird abgelehnt", async () => {
-  // BUG (P2, latent XSS): externalUrl uses z.string().url(), which accepts
-  // any scheme — "javascript:alert(1)" is stored. As soon as a document
-  // list renders <a href={externalUrl}>, this is stored XSS.
-  test.fail();
+  // Fixed in #32 (latent XSS): externalUrl used z.string().url(), which
+  // accepts any scheme — "javascript:alert(1)" was stored. Only http(s) now.
   const res = await trpcMutation("document.create", {
     filename: `${PREFIX} xss.pdf`,
     externalUrl: "javascript:alert(document.cookie)",
@@ -1188,10 +1186,9 @@ test("Dokument: javascript:-URL wird abgelehnt", async () => {
 });
 
 test("Dokument: unbekannte Ziel-Entität wird abgelehnt", async () => {
-  // BUG (P2): document.create does not check that entityId exists → orphaned
-  // documents (polymorphic link, no FK — integrity is supposed to be enforced
-  // in the service layer per schema.prisma).
-  test.fail();
+  // Fixed in #32: document.create did not check that entityId exists →
+  // orphaned documents (polymorphic link, no FK — integrity is enforced in
+  // the service layer per schema.prisma).
   const res = await trpcMutation("document.create", {
     filename: `${PREFIX} verwaist.pdf`,
     externalUrl: "https://example.com/qa-a2/verwaist.pdf",

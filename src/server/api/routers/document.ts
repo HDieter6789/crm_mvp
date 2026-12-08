@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter, crmProcedure } from "../trpc";
+import { assertEntityExists } from "../entityExists";
+import { isHttpUrl } from "@/lib/safeUrl";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 
@@ -11,6 +13,10 @@ const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
  * that mints a presigned S3 PUT URL (needs AWS_* env vars + @aws-sdk/client-s3,
  * or a SharePoint/Graph API equivalent) — this router only persists the
  * resulting link.
+ *
+ * Only http(s) links are stored (#32: "javascript:…" was accepted — stored
+ * XSS once rendered as href); render them via safeExternalHref
+ * (src/lib/safeUrl.ts). The polymorphic target must exist (no FK).
  */
 export const documentRouter = createTRPCRouter({
   listForEntity: crmProcedure
@@ -26,14 +32,18 @@ export const documentRouter = createTRPCRouter({
     .input(
       z.object({
         filename: z.string().min(1),
-        externalUrl: z.string().url(),
+        externalUrl: z
+          .string()
+          .trim()
+          .refine(isHttpUrl, "muss ein gültiger http- oder https-Link sein"),
         entityType: entityTypeSchema,
         entityId: z.string(),
       })
     )
-    .mutation(({ ctx, input }) =>
-      ctx.db.document.create({
+    .mutation(async ({ ctx, input }) => {
+      await assertEntityExists(ctx.db, input.entityType, input.entityId);
+      return ctx.db.document.create({
         data: { ...input, uploadedById: ctx.session.userId },
-      })
-    ),
+      });
+    }),
 });
