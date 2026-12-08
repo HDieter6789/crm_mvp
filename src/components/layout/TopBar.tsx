@@ -5,6 +5,7 @@ import { LogOut, Search } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { MobileNav } from "./MobileNav";
 
 export function TopBar() {
   const router = useRouter();
@@ -29,26 +30,31 @@ export function TopBar() {
     : "?";
 
   return (
-    <header className="flex h-14 items-center justify-between border-b bg-background px-6">
-      <button
-        type="button"
-        onClick={() =>
-          document.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
-          )
-        }
-        className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted"
-      >
-        <Search className="size-3.5" />
-        Suchen…
-        <kbd className="ml-4 rounded border bg-background px-1 font-mono text-[10px]">
-          Strg K
-        </kbd>
-      </button>
+    <header className="flex h-14 items-center justify-between gap-2 border-b bg-background px-3 md:px-6">
+      <div className="flex min-w-0 items-center gap-1">
+        <MobileNav />
+        <button
+          type="button"
+          onClick={() =>
+            document.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
+            )
+          }
+          className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted"
+        >
+          <Search className="size-3.5" />
+          Suchen…
+          <kbd className="ml-4 hidden rounded border bg-background px-1 font-mono text-[10px] sm:inline">
+            Strg K
+          </kbd>
+        </button>
+      </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-3">
         {me.data && (
-          <span className="text-sm text-muted-foreground">{me.data.name}</span>
+          <span className="hidden text-sm text-muted-foreground sm:inline">
+            {me.data.name}
+          </span>
         )}
         <Avatar className="size-7">
           <AvatarFallback className="text-xs">{initials}</AvatarFallback>

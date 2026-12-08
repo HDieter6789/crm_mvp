@@ -13,6 +13,11 @@ import { isIP } from "node:net";
  * loopback, private, link-local (incl. 169.254.169.254), 0.0.0.0/8, CGNAT,
  * multicast/reserved, or their IPv6 equivalents (incl. IPv4-mapped).
  *
+ * DNS rebinding (#39): validating the resolved addresses is not enough if
+ * the later connection resolves the hostname again. resolveSafeWebhookTarget
+ * therefore returns the validated addresses, and the caller must connect to
+ * exactly those (see createPinnedLookup / sendWebhook).
+ *
  * The only exception is WEBHOOK_ALLOWED_HOSTS: a comma-separated list of
  * `host` or `host:port` entries (e.g. `127.0.0.1:4999` for the local test
  * receiver) that skip the address blocklist and the production https rule
@@ -167,6 +172,16 @@ function isAllowlisted(url: URL, allowed: AllowedHost[]): boolean {
   return allowed.some((a) => a.host === host && (a.port === null || a.port === port));
 }
 
+export interface SafeWebhookTarget {
+  url: URL;
+  /**
+   * The validated, public addresses of `url.hostname`; the connection must be
+   * pinned to these. null when no DNS lookup is involved (IP literal) or the
+   * host is explicitly trusted via WEBHOOK_ALLOWED_HOSTS.
+   */
+  addresses: Array<{ address: string; family: number }> | null;
+}
+
 /**
  * Validates `raw` and resolves its hostname; throws WebhookUrlError with a
  * human-readable (German, UI-facing) message if the target is not allowed.
@@ -176,6 +191,14 @@ export async function assertSafeWebhookUrl(
   raw: string,
   options: WebhookUrlOptions = {}
 ): Promise<URL> {
+  return (await resolveSafeWebhookTarget(raw, options)).url;
+}
+
+/** Like assertSafeWebhookUrl, but also returns the addresses to pin to. */
+export async function resolveSafeWebhookTarget(
+  raw: string,
+  options: WebhookUrlOptions = {}
+): Promise<SafeWebhookTarget> {
   const env = options.env ?? process.env;
   const lookup = options.lookup ?? defaultLookup;
 
@@ -194,7 +217,7 @@ export async function assertSafeWebhookUrl(
   }
 
   if (isAllowlisted(url, parseAllowedHosts(env.WEBHOOK_ALLOWED_HOSTS))) {
-    return url;
+    return { url, addresses: null };
   }
 
   if (env.NODE_ENV === "production" && url.protocol !== "https:") {
@@ -208,11 +231,11 @@ export async function assertSafeWebhookUrl(
 
   if (isIP(host)) {
     if (isBlockedAddress(host)) throw blocked;
-    return url;
+    return { url, addresses: null };
   }
   if (host === "localhost" || host.endsWith(".localhost")) throw blocked;
 
-  let addresses: Array<{ address: string }>;
+  let addresses: Array<{ address: string; family: number }>;
   try {
     addresses = await lookup(host);
   } catch {
@@ -225,5 +248,54 @@ export async function assertSafeWebhookUrl(
   // still route the request internally.
   if (addresses.some((a) => isBlockedAddress(a.address))) throw blocked;
 
-  return url;
+  return {
+    url,
+    addresses: addresses.map(({ address, family }) => ({ address, family })),
+  };
+}
+
+type LookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | Array<{ address: string; family: number }>,
+  family?: number
+) => void;
+
+/**
+ * A `lookup` for net/tls.connect (via undici's `connect.lookup`) that never
+ * asks DNS: it answers only with the pre-validated `addresses`, and checks
+ * each against the blocklist once more before handing it out. Hostname, SNI
+ * and Host header stay untouched, so TLS verification and virtual hosts work.
+ */
+export function createPinnedLookup(
+  hostname: string,
+  addresses: Array<{ address: string; family: number }>
+) {
+  const expected = normalizeHost(hostname);
+  return (
+    host: string,
+    options: { all?: boolean; family?: number | string } | LookupCallback,
+    cb?: LookupCallback
+  ): void => {
+    const callback = (typeof options === "function" ? options : cb) as LookupCallback;
+    const opts = typeof options === "object" && options !== null ? options : {};
+    const family = opts.family === "IPv4" ? 4 : opts.family === "IPv6" ? 6 : Number(opts.family ?? 0);
+
+    const fail = (message: string) =>
+      process.nextTick(() =>
+        callback(Object.assign(new Error(message), { code: "ENOTFOUND" }), "")
+      );
+
+    if (normalizeHost(host) !== expected) {
+      return fail(`Pinned lookup: unerwarteter Host „${host}“.`);
+    }
+    const usable = addresses.filter(
+      (a) => !isBlockedAddress(a.address) && (family === 0 || a.family === family)
+    );
+    if (usable.length === 0) {
+      return fail(`Pinned lookup: keine erlaubte Adresse für „${host}“.`);
+    }
+    process.nextTick(() =>
+      opts.all ? callback(null, usable) : callback(null, usable[0].address, usable[0].family)
+    );
+  };
 }
