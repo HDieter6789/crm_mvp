@@ -1,4 +1,4 @@
-import type { PrismaClient, ActivityEventType } from "@prisma/client";
+import type { PrismaClient, Prisma, ActivityEventType } from "@prisma/client";
 
 export interface ScorableEvent {
   type: ActivityEventType;
@@ -36,10 +36,11 @@ export function computeLeadScore(
  * Database-backed wrapper: loads a person's ActivityEvents and the active
  * LeadScoreRules, recomputes the score with `computeLeadScore`, and
  * persists it onto Person.leadScore. Called after new activity is recorded
- * for a person (see src/server/api/routers/activityEvent.ts).
+ * for a person (see src/server/api/routers/activityEvent.ts). Accepts a
+ * transaction client so the caller can make event + score atomic.
  */
 export async function recalculatePersonLeadScore(
-  db: PrismaClient,
+  db: PrismaClient | Prisma.TransactionClient,
   personId: string
 ): Promise<number> {
   const [events, rules] = await Promise.all([

@@ -531,15 +531,15 @@ test("Lead Score: geloggter Anruf (Power Dialer → call.create) erhöht den Sco
 });
 
 test("Activity: Event für unbekannte Person → 404, kein verwaistes Event", async () => {
-  // BUG: activityEvent.create inserts the event first and only then calls
-  // recalculatePersonLeadScore → person.update throws P2025 → HTTP 500, and
-  // the orphaned ActivityEvent stays in the DB (no existence check, no
-  // transaction). COMPANY/DEAL events are not checked at all.
-  test.fail();
-  const missing = `${PREFIX}-missing-person`;
-  const res = await createActivity("NOTE", "PERSON", missing, { text: "orphan" });
-  expect(res.status).toBe(404);
-  expect(await db.activityEvent.count({ where: { entityId: missing } })).toBe(0);
+  // Fixed in #31: the target entity is checked before the event is written
+  // (PERSON, COMPANY and DEAL) → NOT_FOUND, nothing persisted.
+  for (const entityType of ["PERSON", "COMPANY", "DEAL"]) {
+    const missing = `${PREFIX}-missing-${entityType.toLowerCase()}`;
+    const res = await createActivity("NOTE", entityType, missing, { text: "orphan" });
+    expect(res.status, entityType).toBe(404);
+    expect(res.error?.data?.code).toBe("NOT_FOUND");
+    expect(await db.activityEvent.count({ where: { entityId: missing } }), entityType).toBe(0);
+  }
 });
 
 // ---------------------------------------------------------------------------
