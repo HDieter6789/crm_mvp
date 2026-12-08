@@ -10,7 +10,10 @@ import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
 import { exportDealToErp } from "@/server/erp/exportDeal";
 import { hasBeenClosedWon } from "@/server/deals/closedWon";
 import { describeError } from "@/server/describeError";
-import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
+import {
+  resolveCustomFieldValuesByKey,
+  writeCustomFieldValues,
+} from "@/server/customFields/upsertByKey";
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
 import { clearable, definedOnly } from "../clearable";
 
@@ -39,7 +42,8 @@ const dealFields = z.object({
    * by fieldKey, e.g. `{ decisionMaker: "Jane Doe" }`. Validated together
    * with the core fields (see ValidationRule example: "Deal > 50000
    * requires decisionMaker filled") and persisted via
-   * upsertCustomFieldValuesByKey after the deal is saved.
+   * writeCustomFieldValues after the deal is saved (values are type-checked
+   * before anything is written).
    */
   customFields: customFieldsSchema,
 });
@@ -116,13 +120,11 @@ export const dealRouter = createTRPCRouter({
       companyId: clearable(rest.companyId),
       personId: clearable(rest.personId),
     };
+    const resolvedCustomFields = await resolveCustomFieldValuesByKey(ctx.db, "DEAL", customFields ?? {});
     await runDealValidation(ctx.db, definedOnly(core), customFields);
 
     const deal = await ctx.db.deal.create({ data: core });
-
-    if (customFields) {
-      await upsertCustomFieldValuesByKey(ctx.db, "DEAL", deal.id, customFields);
-    }
+    await writeCustomFieldValues(ctx.db, "DEAL", deal.id, resolvedCustomFields);
 
     return deal;
   }),
@@ -155,6 +157,7 @@ export const dealRouter = createTRPCRouter({
         where: { id: input.id },
       });
 
+      const resolvedCustomFields = await resolveCustomFieldValuesByKey(ctx.db, "DEAL", customFields ?? {});
       const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "DEAL", input.id);
 
       const merged = { ...before, ...definedOnly(core) };
@@ -177,9 +180,7 @@ export const dealRouter = createTRPCRouter({
         },
       });
 
-      if (customFields) {
-        await upsertCustomFieldValuesByKey(ctx.db, "DEAL", after.id, customFields);
-      }
+      await writeCustomFieldValues(ctx.db, "DEAL", after.id, resolvedCustomFields);
 
       // The deal is persisted at this point, so workflows and the ERP export
       // are side effects that must not fail the mutation or each other. Both

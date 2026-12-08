@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc/client";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -23,6 +25,8 @@ export function CustomFieldsPanel({
   const fields = trpc.customField.getValuesForEntity.useQuery({ entityType, entityId });
   const upsert = trpc.customField.upsertValue.useMutation({
     onSuccess: () => utils.customField.getValuesForEntity.invalidate({ entityType, entityId }),
+    // E.g. a value that doesn't fit the field type (#28).
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   if (!fields.data) return null;

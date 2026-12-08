@@ -963,11 +963,9 @@ test("Custom Fields: ungültiger fieldKey in der UI → lesbare Meldung statt Zo
 });
 
 test("Custom Fields: doppelter fieldKey → 409/400 statt 500", async () => {
-  // BUG: @@unique([fieldKey, appliesToEntity, customObjectId]) violations
-  // (P2002) are not handled → HTTP 500.
-  // Note: because customObjectId is NULL for built-in entities, Postgres
-  // treats the rows as distinct, so the duplicate might even be accepted.
-  test.fail();
+  // Fixed in #28: @@unique([fieldKey, appliesToEntity, customObjectId])
+  // never fires for built-in entities (customObjectId NULL → distinct in
+  // Postgres), so the duplicate was accepted. Now checked in code → 409.
   const res = await trpcMutation("customField.createDefinition", {
     fieldKey: cfKey("TEXT"),
     label: `${PREFIX} CF Text Duplikat`,
@@ -981,9 +979,8 @@ test("Custom Fields: doppelter fieldKey → 409/400 statt 500", async () => {
 });
 
 test("Custom Fields: BOOLEAN-Wert \"false\" (String) wird als false gespeichert", async () => {
-  // BUG: upsertValue uses Boolean(input.value) — the string "false" (and
-  // "0") become true.
-  test.fail();
+  // Fixed in #28: upsertValue used Boolean(input.value) — the string
+  // "false" (and "0") became true.
   const res = await trpcMutation("customField.upsertValue", {
     fieldDefinitionId: cfIds.BOOLEAN,
     entityType: "PERSON",
@@ -996,9 +993,8 @@ test("Custom Fields: BOOLEAN-Wert \"false\" (String) wird als false gespeichert"
 });
 
 test("Custom Fields: NUMBER mit Nicht-Zahl → 400", async () => {
-  // BUG: upsertValue uses Number(input.value) without validation — "abc"
-  // becomes NaN (stored as NaN or HTTP 500, but never a clean 400).
-  test.fail();
+  // Fixed in #28: upsertValue used Number(input.value) without validation —
+  // "abc" became NaN.
   const res = await trpcMutation("customField.upsertValue", {
     fieldDefinitionId: cfIds.NUMBER,
     entityType: "PERSON",
@@ -1010,8 +1006,7 @@ test("Custom Fields: NUMBER mit Nicht-Zahl → 400", async () => {
 });
 
 test("Custom Fields: DATE mit ungültigem Datum → 400 statt 500", async () => {
-  // BUG: new Date("kein-datum") → Invalid Date → Prisma throws → HTTP 500.
-  test.fail();
+  // Fixed in #28: new Date("kein-datum") → Invalid Date → Prisma threw → 500.
   const res = await trpcMutation("customField.upsertValue", {
     fieldDefinitionId: cfIds.DATE,
     entityType: "PERSON",
