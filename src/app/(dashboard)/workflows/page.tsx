@@ -69,6 +69,7 @@ export default function WorkflowsPage() {
 
   const toggleActive = trpc.workflow.toggleActive.useMutation({
     onSuccess: () => utils.workflow.list.invalidate(),
+    onError: (err) => toast.error(err.message),
   });
 
   function handleCreate() {

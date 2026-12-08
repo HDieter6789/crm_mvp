@@ -16,6 +16,7 @@
  */
 
 const SIPGATE_BASE_URL = "https://api.sipgate.com/v2";
+const SIPGATE_TIMEOUT_MS = 10_000;
 
 export type SipgateHistoryDirection = "incoming" | "outgoing";
 
@@ -95,6 +96,7 @@ export async function fetchSipgateHistoryPage(params: {
     headers: { Authorization: authHeader() },
     // sipgate's history is append-mostly; never cache a live sync call.
     cache: "no-store",
+    signal: AbortSignal.timeout(SIPGATE_TIMEOUT_MS),
   });
 
   if (!res.ok) {

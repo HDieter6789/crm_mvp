@@ -1,5 +1,7 @@
 import type { Deal, PrismaClient } from "@prisma/client";
 
+const ERP_WEBHOOK_TIMEOUT_MS = 10_000;
+
 /**
  * Dual-write pattern: when a Deal reaches CLOSED_WON, build a structured ERP
  * payload, log it to ErpExportLog, and attempt a webhook POST if
@@ -48,6 +50,9 @@ export async function exportDealToErp(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      // ERP_WEBHOOK_URL comes from env (trusted), so no SSRF blocklist here —
+      // but a hanging endpoint must not stall the deal update.
+      signal: AbortSignal.timeout(ERP_WEBHOOK_TIMEOUT_MS),
     });
     await db.erpExportLog.update({
       where: { id: log.id },
