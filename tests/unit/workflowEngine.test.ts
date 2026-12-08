@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { Deal, PrismaClient } from "@prisma/client";
+import type { Deal, ErpExportStatus, PrismaClient } from "@prisma/client";
 import { runWorkflowsForEvent } from "../../src/server/workflow-engine/engine";
-import { exportDealToErp } from "../../src/server/erp/exportDeal";
+import {
+  describeErpExportLog,
+  exportDealToErp,
+} from "../../src/server/erp/exportDeal";
 import { describeError } from "../../src/server/describeError";
 import { createRecord } from "../../src/server/workflow-engine/actions/createRecord";
 import { hasBeenClosedWon } from "../../src/server/deals/closedWon";
@@ -221,7 +224,7 @@ describe("exportDealToErp", () => {
     assert.match(errors.at(-1) ?? "", /Could not mark ErpExportLog log-1 as FAILED/);
   });
 
-  it("skips the export when a SENT or PENDING log already exists", async () => {
+  it("skips the export when a SENT or in-flight PENDING log already exists", async () => {
     let where: unknown;
     let created = 0;
     let fetched = 0;
@@ -245,7 +248,10 @@ describe("exportDealToErp", () => {
 
     await exportDealToErp(db, deal);
 
-    assert.deepEqual(where, { dealId: "deal-1", status: { in: ["SENT", "PENDING"] } });
+    assert.deepEqual(where, {
+      dealId: "deal-1",
+      OR: [{ status: "SENT" }, { status: "PENDING", webhookUrl: { not: null } }],
+    });
     assert.equal(created, 0);
     assert.equal(fetched, 0);
     assert.match(infos[0], /Deal deal-1 already exported \(ErpExportLog log-0, SENT\)/);
@@ -275,6 +281,58 @@ describe("exportDealToErp", () => {
 
     assert.equal(fetched, 1);
     assert.equal(updates[0].status, "SENT");
+  });
+
+  it("without ERP_WEBHOOK_URL logs FAILED (not PENDING) and retries once the URL is set (#35)", async () => {
+    // Minimal in-memory table honouring the idempotency filter.
+    type Row = { id: string; status: ErpExportStatus; webhookUrl: string | null; sentAt: Date | null; responseStatus: number | null };
+    const rows: Row[] = [];
+    let fetched = 0;
+    const db = {
+      erpExportLog: {
+        findFirst: async () =>
+          rows.find((r) => r.status === "SENT" || (r.status === "PENDING" && r.webhookUrl !== null)) ?? null,
+        create: async ({ data }: { data: Row }) => {
+          const row = { ...data, id: `log-${rows.length}`, sentAt: null, responseStatus: null };
+          rows.push(row);
+          return row;
+        },
+        update: async ({ where, data }: { where: { id: string }; data: Partial<Row> }) =>
+          Object.assign(rows.find((r) => r.id === where.id)!, data),
+      },
+    } as unknown as PrismaClient;
+    globalThis.fetch = (async () => {
+      fetched += 1;
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+
+    delete process.env.ERP_WEBHOOK_URL;
+    await exportDealToErp(db, deal);
+    await exportDealToErp(db, deal); // still no URL → another FAILED, never stuck
+
+    assert.equal(fetched, 0);
+    assert.deepEqual(rows.map((r) => [r.status, r.webhookUrl]), [["FAILED", null], ["FAILED", null]]);
+    assert.equal(describeErpExportLog(rows[0]), "Fehlgeschlagen: ERP_WEBHOOK_URL nicht konfiguriert");
+
+    process.env.ERP_WEBHOOK_URL = "http://erp.invalid/unit";
+    await exportDealToErp(db, deal);
+    await exportDealToErp(db, deal); // now SENT → idempotent
+
+    assert.equal(fetched, 1);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[2].status, "SENT");
+    assert.equal(describeErpExportLog(rows[2]), "Gesendet (HTTP 200)");
+  });
+
+  it("describes every export state distinguishably", () => {
+    const base = { webhookUrl: "http://erp.invalid", sentAt: new Date(), responseStatus: null };
+    assert.equal(describeErpExportLog({ ...base, status: "PENDING", sentAt: null }), "Wird gesendet");
+    assert.equal(
+      describeErpExportLog({ ...base, status: "PENDING", webhookUrl: null, sentAt: null }),
+      "Nicht gesendet: ERP_WEBHOOK_URL nicht konfiguriert"
+    );
+    assert.equal(describeErpExportLog({ ...base, status: "FAILED", responseStatus: 500 }), "Fehlgeschlagen: HTTP 500");
+    assert.equal(describeErpExportLog({ ...base, status: "FAILED" }), "Fehlgeschlagen: ERP nicht erreichbar");
   });
 
   it("does not throw and does not export when the lookup fails", async () => {

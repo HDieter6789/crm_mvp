@@ -111,14 +111,24 @@ export const personRouter = createTRPCRouter({
       payload: unknown;
     };
 
+    // call.create also writes a CALL ActivityEvent (for lead scoring) that
+    // points back via payload.callId — the Call row is the richer entry.
+    const callIds = new Set(calls.map((c) => c.id));
+    const isCallEcho = (payload: unknown) => {
+      const callId = (payload as { callId?: unknown } | null)?.callId;
+      return typeof callId === "string" && callIds.has(callId);
+    };
+
     const timeline: TimelineItem[] = [
-      ...events.map((e) => ({
-        id: e.id,
-        kind: "ACTIVITY" as const,
-        type: e.type,
-        createdAt: e.createdAt,
-        payload: e.payload,
-      })),
+      ...events
+        .filter((e) => !(e.type === "CALL" && isCallEcho(e.payload)))
+        .map((e) => ({
+          id: e.id,
+          kind: "ACTIVITY" as const,
+          type: e.type,
+          createdAt: e.createdAt,
+          payload: e.payload,
+        })),
       ...calls.map((c) => ({
         id: c.id,
         kind: "CALL" as const,

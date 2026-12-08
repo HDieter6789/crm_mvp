@@ -9,7 +9,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
-import { exportDealToErp } from "../../../src/server/erp/exportDeal";
+import { describeErpExportLog, exportDealToErp } from "../../../src/server/erp/exportDeal";
 
 // Live test area A2: sequences, smart views, workflows, data model (custom
 // fields + validation rules), lead scoring, documents/timeline and the ERP
@@ -101,7 +101,7 @@ function track(p: Page) {
     if (msg.type() !== "error") return;
     const text = msg.text();
     // Chrome logs every non-2xx fetch as a console error. Deliberate 4xx
-    // (validation tests, the /settings 404) are asserted explicitly; 5xx are caught below.
+    // (validation tests) are asserted explicitly; 5xx are caught below.
     if (/Failed to load resource: the server responded with a status of 4\d\d/.test(text)) return;
     consoleErrors.push(`${p.url()}: ${text}`);
   });
@@ -520,15 +520,36 @@ test("Timeline: Events auf /contacts/[id] sichtbar und filterbar", async () => {
 });
 
 test("Lead Score: geloggter Anruf (Power Dialer → call.create) erhöht den Score", async () => {
-  // BUG: there is an active LeadScoreRule for CALL, but call.create (used by
-  // the Power Dialer "Voicemail hinterlassen" button) only writes a Call row —
-  // it neither creates an ActivityEvent nor recalculates Person.leadScore.
-  test.fail();
+  // Fixed in #30: call.create writes one CALL ActivityEvent (payload.callId)
+  // and recalculates Person.leadScore in the same transaction.
+  const rules = await db.leadScoreRule.findMany({ where: { isActive: true, eventType: "CALL" } });
+  const callPoints = rules.reduce((s, r) => s + r.points, 0);
+  expect(callPoints, "active CALL rule").toBeGreaterThan(0);
   const before = (await db.person.findUnique({ where: { id: lead.id } }))!.leadScore;
   const res = await trpcMutation("calls.create", { personId: lead.id, direction: "OUTBOUND", durationSeconds: 30 });
   expect(res.status, res.error?.message).toBe(200);
+  const callId = (res.data as { id: string }).id;
   const after = (await db.person.findUnique({ where: { id: lead.id } }))!.leadScore;
-  expect(after).toBeGreaterThan(before);
+  expect(after).toBe(before + callPoints);
+
+  // Exactly one event per call — no double counting.
+  const events = await db.activityEvent.findMany({
+    where: { entityType: "PERSON", entityId: lead.id, type: "CALL", payload: { path: ["callId"], equals: callId } },
+  });
+  expect(events).toHaveLength(1);
+
+  // The timeline shows the call once (the scoring event is hidden behind the Call row).
+  const timeline = await trpcQuery("person.getTimeline", lead.id);
+  const items = timeline.data as { id: string; kind: string; payload: { callId?: string } }[];
+  expect(items.filter((i) => i.id === callId || i.payload?.callId === callId)).toHaveLength(1);
+
+  // Unknown person → NOT_FOUND, nothing written.
+  const missing = `${PREFIX}-missing-call-person`;
+  const bad = await trpcMutation("calls.create", { personId: missing, direction: "OUTBOUND" });
+  expect(bad.status).toBe(404);
+  expect(bad.error?.data?.code).toBe("NOT_FOUND");
+  expect(await db.call.count({ where: { personId: missing } })).toBe(0);
+  expect(await db.activityEvent.count({ where: { entityId: missing } })).toBe(0);
 });
 
 test("Activity: Event für unbekannte Person → 404, kein verwaistes Event", async () => {
@@ -1242,12 +1263,12 @@ test("ERP: QA-Deal über Kanban auf CLOSED_WON → ErpExportLog SENT + Payload a
   await expect(kanbanColumn("CLOSED_WON").locator('[data-slot="card"]').filter({ hasText: erpDeal.title })).toBeVisible();
 });
 
-test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehlerfälle → FAILED", async () => {
+test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL Log FAILED „nicht konfiguriert“, kein HTTP; Fehlerfälle → FAILED", async () => {
   // Pure unit check of src/server/erp/exportDeal.ts — no live DB, no server.
   const calls: { op: string; data: Record<string, unknown> }[] = [];
   const fakeDb = {
     erpExportLog: {
-      // No earlier SENT/PENDING export for this deal (idempotency check, #9).
+      // No earlier SENT/in-flight export for this deal (idempotency check, #9).
       findFirst: async () => null,
       create: async ({ data }: { data: Record<string, unknown> }) => {
         calls.push({ op: "create", data });
@@ -1284,9 +1305,14 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
     expect(calls).toEqual([
       {
         op: "create",
-        data: expect.objectContaining({ dealId: "deal-unit", webhookUrl: null, status: "PENDING" }),
+        // Fixed in #35: not PENDING ("waiting") but FAILED without send
+        // attempt → retried on the next CLOSED_WON once the URL is set.
+        data: expect.objectContaining({ dealId: "deal-unit", webhookUrl: null, status: "FAILED" }),
       },
     ]);
+    expect(
+      describeErpExportLog({ status: "FAILED", webhookUrl: null, sentAt: null, responseStatus: null })
+    ).toBe("Fehlgeschlagen: ERP_WEBHOOK_URL nicht konfiguriert");
 
     // 2) URL configured, receiver answers 500 → FAILED + responseStatus
     calls.length = 0;
@@ -1313,10 +1339,6 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
     if (savedUrl === undefined) delete process.env.ERP_WEBHOOK_URL;
     else process.env.ERP_WEBHOOK_URL = savedUrl;
   }
-  note(
-    "code-review",
-    "Ohne ERP_WEBHOOK_URL bleibt der Log dauerhaft PENDING (kein Retry-Job, kein eigener Status 'SKIPPED'); fetch ohne Timeout blockiert deal.update."
-  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1326,12 +1348,6 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
 for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
   const slug = path.slice(1);
   test(`Seite ${path}: < 3 s, Überschrift, Screenshots 1440/390`, async () => {
-    if (path === "/settings") {
-      // BUG (P2): there is no /settings route (only /settings/data-model and
-      // /settings/integrations) — opening /settings directly yields a 404
-      // instead of a settings index or a redirect.
-      test.fail();
-    }
     const results: Record<number, { status?: number; ms: number; overflow: number }> = {};
     for (const width of [1440, 390]) {
       const ctx = await context.browser()!.newContext({
@@ -1341,7 +1357,7 @@ for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
       });
       try {
         const p = await ctx.newPage();
-        if (path !== "/settings") track(p);
+        track(p);
         const start = Date.now();
         const res = await p.goto(path);
         await expect(p.getByRole("heading", { level: 1 }).first()).toBeVisible();
@@ -1350,7 +1366,13 @@ for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
         const overflow = await p.evaluate(() => document.documentElement.scrollWidth);
         await p.screenshot({ path: `/tmp/qa-a2-${slug}-${width}.png`, fullPage: true });
         if (path === "/settings") {
-          await p.goto("/settings/data-model");
+          // Fixed in #33: /settings is an overview linking every settings page.
+          await expect(p.getByRole("heading", { name: "Einstellungen", level: 1 })).toBeVisible();
+          for (const href of ["/settings/data-model", "/settings/integrations"]) {
+            await expect(p.locator(`main a[href="${href}"]`)).toBeVisible();
+          }
+          await p.locator('main a[href="/settings/data-model"]').click();
+          await expect(p).toHaveURL(/\/settings\/data-model$/);
           await expect(p.getByRole("heading", { name: "Datenmodell", level: 1 })).toBeVisible();
           await p.waitForLoadState("networkidle");
           await p.screenshot({ path: `/tmp/qa-a2-settings-data-model-${width}.png`, fullPage: true });
@@ -1365,6 +1387,68 @@ for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
       expect(results[width].status, `status ${path} @${width}`).toBeLessThan(400);
       expect(results[width].ms, `load ${path} @${width}`).toBeLessThan(3000);
       expect(results[width].overflow, `horizontal overflow ${path} @${width}`).toBeLessThanOrEqual(width + 1);
+    }
+  });
+}
+
+for (const path of ["/workflows", "/smart-views", "/sequences"]) {
+  test(`Layout ${path} @390/1440: Formularfelder nicht abgeschnitten, kein horizontales Scrollen`, async () => {
+    // #34: at 390 px the workflow condition/action rows kept their fixed
+    // desktop columns, so fields were squeezed to a few px and cut off.
+    for (const width of [390, 1440]) {
+      const ctx = await context.browser()!.newContext({
+        baseURL: test.info().project.use.baseURL,
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        storageState: await context.storageState(),
+      });
+      try {
+        const p = await ctx.newPage();
+        track(p);
+        await p.goto(path);
+        await expect(p.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await p.waitForLoadState("networkidle");
+        await p.screenshot({ path: `/tmp/qa-layout${path.replace("/", "-")}-${width}.png`, fullPage: true });
+
+        const problems = await p.evaluate((viewport) => {
+          const out: string[] = [];
+          const label = (el: Element) =>
+            `${el.tagName.toLowerCase()}[${el.getAttribute("placeholder") ?? el.getAttribute("data-slot") ?? (el.textContent ?? "").trim().slice(0, 20)}]`;
+          const doc = document.documentElement;
+          if (doc.scrollWidth > viewport + 1) out.push(`page scrollWidth ${doc.scrollWidth} > ${viewport}`);
+          const controls = document.querySelectorAll(
+            'main input:not([type=hidden]), main textarea, main [data-slot="select-trigger"], main button'
+          );
+          for (const el of controls) {
+            const r = el.getBoundingClientRect();
+            // Not rendered, or a visually hidden form input (base-ui Select).
+            if (r.width <= 1 || r.height <= 1) continue;
+            if (r.left < -1 || r.right > viewport + 1) out.push(`${label(el)} outside viewport (${r.left}–${r.right})`);
+            const cardEl = el.closest('[data-slot="card"]');
+            if (cardEl) {
+              const c = cardEl.getBoundingClientRect();
+              if (r.left < c.left - 1 || r.right > c.right + 1) out.push(`${label(el)} wider than its card`);
+            }
+            if (el.matches("input:not([type=number]), textarea") && r.width < 100) {
+              out.push(`${label(el)} only ${Math.round(r.width)}px wide`);
+            }
+            if (el.matches("input, textarea") && el.scrollWidth > el.clientWidth + 1) {
+              out.push(`${label(el)} text cut off (${el.scrollWidth} > ${el.clientWidth})`);
+            }
+          }
+          for (const v of document.querySelectorAll('main [data-slot="select-value"]')) {
+            if (v.scrollWidth > v.clientWidth + 1) out.push(`select value "${v.textContent}" cut off`);
+          }
+          for (const t of document.querySelectorAll('main [data-slot="card-title"]')) {
+            const c = t.closest('[data-slot="card"]')!.getBoundingClientRect();
+            const r = t.getBoundingClientRect();
+            if (r.right > c.right + 1 || t.scrollWidth > t.clientWidth + 1) out.push(`card title "${t.textContent}" overflows`);
+          }
+          return out;
+        }, width);
+        expect(problems, `${path} @${width}`).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
     }
   });
 }

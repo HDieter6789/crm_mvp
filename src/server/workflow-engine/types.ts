@@ -10,6 +10,8 @@ export interface WorkflowAction {
 
 export interface ActionExecutionContext {
   db: PrismaClient;
+  /** Id of the workflow whose action runs — for log lines (never log `after`). */
+  workflowId?: string;
   entity: CrmEntityType;
   entityId: string;
   after: Record<string, unknown>;

@@ -1,3 +1,4 @@
+import { describeError } from "@/server/describeError";
 import type { ActionExecutor } from "../types";
 import { assertSafeWebhookUrl } from "../webhookUrl";
 
@@ -9,6 +10,10 @@ const WEBHOOK_TIMEOUT_MS = 10_000;
  * (the common case in this environment, since there is no real downstream
  * system to call), this logs a clear warning instead of silently no-op-ing.
  *
+ * Log lines carry only the workflow id, the entity id and the target host —
+ * never the payload (it holds the full record, i.e. personal data, #41) nor
+ * the full URL (path/query may contain tokens).
+ *
  * This is the generic workflow version of the "sendWebhook" action type. It
  * is distinct from (but conceptually similar to) the dedicated ERP
  * dual-write path in src/server/erp/exportDeal.ts, which also logs to the
@@ -16,6 +21,7 @@ const WEBHOOK_TIMEOUT_MS = 10_000;
  */
 export const sendWebhook: ActionExecutor = async (config, ctx) => {
   const url = typeof config.url === "string" ? config.url.trim() : "";
+  const where = `Workflow ${ctx.workflowId ?? "<unbekannt>"} sendWebhook (${ctx.entity} ${ctx.entityId})`;
 
   const payload = {
     entity: ctx.entity,
@@ -26,8 +32,7 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
 
   if (!url) {
     console.warn(
-      `[workflow-engine] sendWebhook action has no configured URL — skipping real HTTP call. ` +
-        `Would have sent: ${JSON.stringify(payload)}`
+      `[workflow-engine] ${where}: keine URL konfiguriert — kein HTTP-Aufruf.`
     );
     return;
   }
@@ -36,12 +41,11 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
   // stored URL may predate the check or its hostname may now resolve to an
   // internal address. A blocked target is logged and skipped, never thrown,
   // so the triggering mutation is not failed by it.
+  let target: string;
   try {
-    await assertSafeWebhookUrl(url);
+    target = (await assertSafeWebhookUrl(url)).host;
   } catch (err) {
-    console.warn(
-      `[workflow-engine] sendWebhook to ${url} blocked: ${err instanceof Error ? err.message : String(err)}`
-    );
+    console.warn(`[workflow-engine] ${where}: Ziel blockiert: ${describeError(err)}`);
     return;
   }
 
@@ -56,14 +60,14 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
     });
     if (res.status >= 300 && res.status < 400) {
       console.warn(
-        `[workflow-engine] sendWebhook to ${url} responded with redirect ${res.status} — not followed`
+        `[workflow-engine] ${where} to ${target} responded with redirect ${res.status} — not followed`
       );
     } else if (!res.ok) {
       console.warn(
-        `[workflow-engine] sendWebhook to ${url} responded with status ${res.status}`
+        `[workflow-engine] ${where} to ${target} responded with status ${res.status}`
       );
     }
   } catch (err) {
-    console.warn(`[workflow-engine] sendWebhook to ${url} failed:`, err);
+    console.warn(`[workflow-engine] ${where} to ${target} failed: ${describeError(err)}`);
   }
 };

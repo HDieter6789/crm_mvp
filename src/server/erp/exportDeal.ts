@@ -1,7 +1,28 @@
-import type { Deal, PrismaClient } from "@prisma/client";
+import type { Deal, ErpExportLog, PrismaClient } from "@prisma/client";
 import { describeError } from "@/server/describeError";
 
 const ERP_WEBHOOK_TIMEOUT_MS = 10_000;
+
+export const ERP_NOT_CONFIGURED_MESSAGE = "ERP_WEBHOOK_URL nicht konfiguriert";
+
+/**
+ * Human-readable status of an ErpExportLog. ErpExportStatus has no SKIPPED
+ * value (and the schema must not change, #35), so "not configured" is stored
+ * as FAILED with webhookUrl null and no send attempt (sentAt/responseStatus
+ * null) — distinct from a real HTTP/network failure, which always sets sentAt.
+ */
+export function describeErpExportLog(
+  log: Pick<ErpExportLog, "status" | "webhookUrl" | "sentAt" | "responseStatus">
+): string {
+  if (log.status === "SENT") return `Gesendet (HTTP ${log.responseStatus ?? "?"})`;
+  if (log.status === "PENDING") {
+    return log.webhookUrl ? "Wird gesendet" : `Nicht gesendet: ${ERP_NOT_CONFIGURED_MESSAGE}`;
+  }
+  if (!log.webhookUrl && !log.sentAt) return `Fehlgeschlagen: ${ERP_NOT_CONFIGURED_MESSAGE}`;
+  return log.responseStatus
+    ? `Fehlgeschlagen: HTTP ${log.responseStatus}`
+    : "Fehlgeschlagen: ERP nicht erreichbar";
+}
 
 /**
  * Dual-write pattern: when a Deal reaches CLOSED_WON, build a structured ERP
@@ -26,10 +47,12 @@ export function buildErpPayload(deal: Deal) {
  * are recorded on the ErpExportLog row (status FAILED) and logged, but never
  * propagate to the caller.
  *
- * Idempotent per deal: if an ErpExportLog that is SENT or still PENDING
- * (logged without ERP_WEBHOOK_URL, or in flight) exists, nothing is logged
- * or sent again — e.g. when a won deal is moved out of CLOSED_WON and back.
- * Only FAILED exports are retried.
+ * Idempotent per deal: if an ErpExportLog that is SENT or still in flight
+ * (PENDING with a webhookUrl) exists, nothing is logged or sent again — e.g.
+ * when a won deal is moved out of CLOSED_WON and back. FAILED exports are
+ * retried on the next CLOSED_WON, including those logged without
+ * ERP_WEBHOOK_URL (FAILED, see describeErpExportLog) and legacy PENDING rows
+ * without URL from before #35 — so setting the URL later lets them through.
  */
 export async function exportDealToErp(
   db: PrismaClient,
@@ -39,7 +62,10 @@ export async function exportDealToErp(
 
   try {
     const previous = await db.erpExportLog.findFirst({
-      where: { dealId: deal.id, status: { in: ["SENT", "PENDING"] } },
+      where: {
+        dealId: deal.id,
+        OR: [{ status: "SENT" }, { status: "PENDING", webhookUrl: { not: null } }],
+      },
       select: { id: true, status: true },
     });
     if (previous) {
@@ -64,7 +90,9 @@ export async function exportDealToErp(
         dealId: deal.id,
         payloadJson: payload,
         webhookUrl: webhookUrl || null,
-        status: "PENDING",
+        // Without a URL nothing will ever send this row: FAILED (not PENDING,
+        // which would read as "waiting") so the next CLOSED_WON retries it.
+        status: webhookUrl ? "PENDING" : "FAILED",
       },
     });
   } catch (err) {
@@ -76,9 +104,9 @@ export async function exportDealToErp(
 
   if (!webhookUrl) {
     console.warn(
-      `[erp-export] ERP_WEBHOOK_URL is not configured. Deal ${deal.id} CLOSED_WON ` +
-        `payload was logged (ErpExportLog ${log.id}) but NOT sent anywhere. ` +
-        `Set ERP_WEBHOOK_URL to enable the real webhook POST.`
+      `[erp-export] ${ERP_NOT_CONFIGURED_MESSAGE}: Deal ${deal.id} CLOSED_WON was logged ` +
+        `(ErpExportLog ${log.id}, FAILED) but NOT sent; it is retried on the next CLOSED_WON ` +
+        `once ERP_WEBHOOK_URL is set.`
     );
     return;
   }

@@ -1,6 +1,7 @@
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "@/server/api/root";
 import { createTRPCContext } from "@/server/api/trpc";
+import { describeError } from "@/server/describeError";
 
 const handler = (req: Request) =>
   fetchRequestHandler({
@@ -11,7 +12,11 @@ const handler = (req: Request) =>
     onError:
       process.env.NODE_ENV === "development"
         ? ({ path, error }) => {
-            console.error(`[trpc] failed on ${path ?? "<no-path>"}:`, error);
+            // describeError keeps only the cause line: Prisma messages embed
+            // the call's arguments (e-mails, phone numbers, whole records).
+            console.error(
+              `[trpc] failed on ${path ?? "<no-path>"}: ${error.code} ${describeError(error.cause ?? error)}`
+            );
           }
         : undefined,
   });
