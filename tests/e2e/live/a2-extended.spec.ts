@@ -520,15 +520,36 @@ test("Timeline: Events auf /contacts/[id] sichtbar und filterbar", async () => {
 });
 
 test("Lead Score: geloggter Anruf (Power Dialer → call.create) erhöht den Score", async () => {
-  // BUG: there is an active LeadScoreRule for CALL, but call.create (used by
-  // the Power Dialer "Voicemail hinterlassen" button) only writes a Call row —
-  // it neither creates an ActivityEvent nor recalculates Person.leadScore.
-  test.fail();
+  // Fixed in #30: call.create writes one CALL ActivityEvent (payload.callId)
+  // and recalculates Person.leadScore in the same transaction.
+  const rules = await db.leadScoreRule.findMany({ where: { isActive: true, eventType: "CALL" } });
+  const callPoints = rules.reduce((s, r) => s + r.points, 0);
+  expect(callPoints, "active CALL rule").toBeGreaterThan(0);
   const before = (await db.person.findUnique({ where: { id: lead.id } }))!.leadScore;
   const res = await trpcMutation("calls.create", { personId: lead.id, direction: "OUTBOUND", durationSeconds: 30 });
   expect(res.status, res.error?.message).toBe(200);
+  const callId = (res.data as { id: string }).id;
   const after = (await db.person.findUnique({ where: { id: lead.id } }))!.leadScore;
-  expect(after).toBeGreaterThan(before);
+  expect(after).toBe(before + callPoints);
+
+  // Exactly one event per call — no double counting.
+  const events = await db.activityEvent.findMany({
+    where: { entityType: "PERSON", entityId: lead.id, type: "CALL", payload: { path: ["callId"], equals: callId } },
+  });
+  expect(events).toHaveLength(1);
+
+  // The timeline shows the call once (the scoring event is hidden behind the Call row).
+  const timeline = await trpcQuery("person.getTimeline", lead.id);
+  const items = timeline.data as { id: string; kind: string; payload: { callId?: string } }[];
+  expect(items.filter((i) => i.id === callId || i.payload?.callId === callId)).toHaveLength(1);
+
+  // Unknown person → NOT_FOUND, nothing written.
+  const missing = `${PREFIX}-missing-call-person`;
+  const bad = await trpcMutation("calls.create", { personId: missing, direction: "OUTBOUND" });
+  expect(bad.status).toBe(404);
+  expect(bad.error?.data?.code).toBe("NOT_FOUND");
+  expect(await db.call.count({ where: { personId: missing } })).toBe(0);
+  expect(await db.activityEvent.count({ where: { entityId: missing } })).toBe(0);
 });
 
 test("Activity: Event für unbekannte Person → 404, kein verwaistes Event", async () => {
