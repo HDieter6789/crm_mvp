@@ -23,9 +23,11 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
+  // Only the field names — a beacon may carry URLs, e-mails or visitor ids.
+  const keys =
+    body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).slice(0, 20) : [];
   console.warn(
-    "[track] /api/track received a beacon but ingestion is not implemented yet:",
-    body
+    `[track] /api/track received a beacon (fields: ${keys.join(", ") || "-"}) but ingestion is not implemented yet.`
   );
 
   return Response.json(

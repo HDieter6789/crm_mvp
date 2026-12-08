@@ -74,13 +74,14 @@ export async function runWorkflowsForEvent(
         : undefined;
       if (!executor) {
         console.warn(
-          `[workflow-engine] Workflow "${workflow.name}" references unknown action type "${type}" — skipping.`
+          `[workflow-engine] Workflow ${workflow.id} references unknown action type "${type}" — skipping.`
         );
         continue;
       }
       try {
         await executor(action.config ?? {}, {
           db,
+          workflowId: workflow.id,
           entity: params.entity,
           entityId: params.after.id,
           after: params.after,
