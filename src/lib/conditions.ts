@@ -4,6 +4,8 @@
 // free so it can be unit-tested/exercised without a database (see
 // scripts/verify-workflow-engine.ts).
 
+import { parseNumber } from "./conditionValue";
+
 export type ConditionOperator =
   | "equals"
   | "notEquals"
@@ -18,6 +20,25 @@ export interface Condition {
 }
 
 /**
+ * Brings the stored condition value to the type of the entity field (#26):
+ * older smart views/workflows stored numeric-looking text as a number
+ * (`jobTitle equals 4711`), and API clients may send `"50"` for a number
+ * column. Values that cannot be converted are left as they are.
+ */
+function coerceToActual(actual: unknown, expected: unknown): unknown {
+  if (typeof actual === "string" && (typeof expected === "number" || typeof expected === "boolean")) {
+    return String(expected);
+  }
+  if (typeof actual === "number" && typeof expected === "string") {
+    return parseNumber(expected) ?? expected;
+  }
+  if (typeof actual === "boolean" && (expected === "true" || expected === "false")) {
+    return expected === "true";
+  }
+  return expected;
+}
+
+/**
  * Evaluates a single condition against a flat entity-state record.
  * `entityState` is expected to be a plain object such as a Prisma model
  * shape, e.g. `{ stage: "CLOSED_WON", amount: 75000 }`.
@@ -27,7 +48,7 @@ export function evaluateCondition(
   entityState: Record<string, unknown>
 ): boolean {
   const actual = entityState[condition.field];
-  const expected = condition.value;
+  const expected = coerceToActual(actual, condition.value);
 
   switch (condition.operator) {
     case "equals":

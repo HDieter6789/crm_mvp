@@ -1,16 +1,16 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import { evaluateConditions, type Condition } from "@/lib/conditions";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 
 export const smartViewRouter = createTRPCRouter({
-  list: protectedProcedure.query(({ ctx }) =>
+  list: crmProcedure.query(({ ctx }) =>
     ctx.db.smartView.findMany({ orderBy: { createdAt: "desc" } })
   ),
 
-  create: protectedProcedure
+  create: crmProcedure
     .input(
       z.object({
         name: z.string().min(1),
@@ -32,6 +32,11 @@ export const smartViewRouter = createTRPCRouter({
         }),
         isPowerDialerList: z.boolean().default(false),
       })
+      // The Power Dialer calls people; DEAL/COMPANY views cannot feed it.
+      .refine((v) => !v.isPowerDialerList || v.entityType === "PERSON", {
+        path: ["isPowerDialerList"],
+        message: "ist nur für Smart Views auf Personen möglich",
+      })
     )
     .mutation(({ ctx, input }) =>
       ctx.db.smartView.create({
@@ -46,25 +51,43 @@ export const smartViewRouter = createTRPCRouter({
     ),
 
   /**
-   * Runs a SmartView's filterConfig against its entityType. Only Person is
-   * fully supported (needed for the Power Dialer); Company/Deal smart views
-   * currently return the unfiltered list as a simple fallback.
+   * Runs a SmartView's filterConfig against its entityType and returns the
+   * matches in `people`, `deals` or `companies` (the other two are empty).
+   * Unknown id → NOT_FOUND (P2025 via crmProcedure).
+   *
+   * Like before for people, rows are filtered in JS with the same
+   * evaluateConditions as workflows/validation rules, so all three entity
+   * types support exactly the same fields and operators.
+   * TODO: translate conditions into a Prisma `where` once views get large.
    */
-  getResults: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getResults: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const view = await ctx.db.smartView.findUniqueOrThrow({ where: { id: input } });
     const conditions = (
       (view.filterConfig as { conditions?: Condition[] }).conditions ?? []
     ) as Condition[];
+    const matches = <T>(rows: T[]) =>
+      rows.filter((row) =>
+        evaluateConditions(conditions, row as unknown as Record<string, unknown>)
+      );
 
-    const people = await ctx.db.person.findMany({ include: { company: true } });
+    const people =
+      view.entityType === "PERSON"
+        ? matches(await ctx.db.person.findMany({ include: { company: true } }))
+        : [];
+    const deals =
+      view.entityType === "DEAL"
+        ? matches(
+            await ctx.db.deal.findMany({
+              include: { company: true, person: true },
+              orderBy: { createdAt: "desc" },
+            })
+          )
+        : [];
+    const companies =
+      view.entityType === "COMPANY"
+        ? matches(await ctx.db.company.findMany({ orderBy: { name: "asc" } }))
+        : [];
 
-    if (view.entityType !== "PERSON") {
-      return { view, people: [] as typeof people };
-    }
-
-    const filtered = people.filter((p) =>
-      evaluateConditions(conditions, p as unknown as Record<string, unknown>)
-    );
-    return { view, people: filtered };
+    return { view, people, deals, companies };
   }),
 });

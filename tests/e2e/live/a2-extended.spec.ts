@@ -614,12 +614,9 @@ test("Smart View: zwei Bedingungen (tRPC, UND) mit leadScore > 0 → nur QA-Lead
 });
 
 test("Smart View: numerisch aussehender Text-Wert (jobTitle equals 4711) über UI", async () => {
-  // BUG: the smart-view (and workflow) form converts every value that
-  // parses as a number into a JSON number. `jobTitle equals "4711"` is
-  // stored as `value: 4711`, and the strict `===` in evaluateCondition never
-  // matches the string column — text fields with numeric content (PLZ,
-  // Kundennummer, Telefon) cannot be filtered.
-  test.fail();
+  // Fixed in #26: the form keeps values of text fields as strings
+  // (previously `jobTitle equals "4711"` was stored as the number 4711 and
+  // never matched the string column).
   const name = `${PREFIX} SV Num`;
   await page.goto("/smart-views");
   await field("Name").getByRole("textbox").fill(name);
@@ -631,6 +628,7 @@ test("Smart View: numerisch aussehender Text-Wert (jobTitle equals 4711) über U
   await expect.poll(async () => (await db.smartView.findFirst({ where: { name } }))?.id).toBeTruthy();
   const view = await db.smartView.findFirst({ where: { name } });
   created.smartViewIds.add(view!.id);
+  expect(view!.filterConfig).toEqual({ conditions: [{ field: "jobTitle", operator: "equals", value: "4711" }] });
 
   const results = await trpcQuery("smartView.getResults", view!.id);
   const ids = (results.data as { people: { id: string }[] }).people.map((p) => p.id);
@@ -638,11 +636,9 @@ test("Smart View: numerisch aussehender Text-Wert (jobTitle equals 4711) über U
 });
 
 test("Smart View: entityType DEAL liefert gefilterte Deals", async () => {
-  // BUG: smartView.create accepts COMPANY/DEAL, but getResults always returns
-  // `people: []` for them (the code comment even claims an "unfiltered
-  // list" fallback). A saved DEAL view silently never shows anything.
-  test.fail();
+  // Fixed in #26: getResults filters deals/companies for DEAL/COMPANY views.
   const dealId = await createDeal(`${PREFIX} SV-Deal`, 10);
+  const otherDealId = await createDeal(`${PREFIX} SV-Other`, 10);
   const res = await trpcMutation("smartView.create", {
     name: `${PREFIX} SV Deals`,
     entityType: "DEAL",
@@ -652,14 +648,29 @@ test("Smart View: entityType DEAL liefert gefilterte Deals", async () => {
   const id = (res.data as { id: string }).id;
   created.smartViewIds.add(id);
   const results = await trpcQuery("smartView.getResults", id);
-  expect(JSON.stringify(results.data)).toContain(dealId);
+  expect(results.status).toBe(200);
+  const data = results.data as { deals: { id: string }[]; people: unknown[]; companies: unknown[] };
+  expect(data.deals.map((d) => d.id)).toEqual([dealId]);
+  expect(data.deals.map((d) => d.id)).not.toContain(otherDealId);
+  expect(data.people).toEqual([]);
+  expect(data.companies).toEqual([]);
+
+  // Power-Dialer lists only make sense for people.
+  const dialer = await trpcMutation("smartView.create", {
+    name: `${PREFIX} SV Deals Dialer`,
+    entityType: "DEAL",
+    filterConfig: { conditions: [] },
+    isPowerDialerList: true,
+  });
+  if (dialer.status === 200) created.smartViewIds.add((dialer.data as { id: string }).id);
+  expect(dialer.status).toBe(400);
 });
 
 test("Smart View: unbekannte ID → 404 statt 500", async () => {
-  // BUG: getResults uses findUniqueOrThrow without mapping P2025 → HTTP 500.
-  test.fail();
+  // Fixed in #26: P2025 from findUniqueOrThrow is mapped to NOT_FOUND.
   const res = await trpcQuery("smartView.getResults", `${PREFIX}-missing`);
   expect(res.status).toBe(404);
+  expect(res.error?.data?.code).toBe("NOT_FOUND");
 });
 
 test("Smart View: löschen", async () => {

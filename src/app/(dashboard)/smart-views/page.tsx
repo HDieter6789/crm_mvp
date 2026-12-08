@@ -19,7 +19,9 @@ import { Switch } from "@/components/ui/switch";
 import { Phone } from "lucide-react";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
+import { parseConditionValue } from "@/lib/conditionValue";
 
+const ENTITIES = ["PERSON", "DEAL", "COMPANY"] as const;
 const OPERATORS = ["equals", "notEquals", "greaterThan", "lessThan", "contains"] as const;
 
 export default function SmartViewsPage() {
@@ -28,6 +30,7 @@ export default function SmartViewsPage() {
   const { startSession } = useDialer();
 
   const [name, setName] = useState("");
+  const [entityType, setEntityType] = useState<(typeof ENTITIES)[number]>("PERSON");
   const [field, setField] = useState("leadScore");
   const [operator, setOperator] = useState<(typeof OPERATORS)[number]>("greaterThan");
   const [value, setValue] = useState("0");
@@ -43,20 +46,14 @@ export default function SmartViewsPage() {
   });
 
   function handleCreate() {
-    const numericValue = Number(value);
     create.mutate({
       name,
-      entityType: "PERSON",
+      entityType,
       filterConfig: {
-        conditions: [
-          {
-            field,
-            operator,
-            value: Number.isNaN(numericValue) ? value : numericValue,
-          },
-        ],
+        // Typed per field: numbers only for numeric columns (#26).
+        conditions: [{ field, operator, value: parseConditionValue(entityType, field, value) }],
       },
-      isPowerDialerList,
+      isPowerDialerList: entityType === "PERSON" && isPowerDialerList,
     });
   }
 
@@ -65,8 +62,9 @@ export default function SmartViewsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Smart Views</h1>
         <p className="text-sm text-muted-foreground">
-          Gespeicherte Filter auf Personen. Als Power-Dialer-Liste markierte Views
-          können direkt in den Dialer-Modus gestartet werden.
+          Gespeicherte Filter auf Personen, Deals oder Firmen. Als
+          Power-Dialer-Liste markierte Personen-Views können direkt in den
+          Dialer-Modus gestartet werden.
         </p>
       </div>
 
@@ -74,14 +72,29 @@ export default function SmartViewsPage() {
         <CardHeader>
           <CardTitle>Neue Smart View</CardTitle>
           <CardDescription>
-            Aktuell wird eine einzelne Bedingung auf Personen unterstützt (z. B.
-            leadScore &gt; 50).
+            Aktuell wird eine einzelne Bedingung unterstützt (z. B. leadScore
+            &gt; 50 bei Personen oder amount &gt; 10000 bei Deals).
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
           <div className="space-y-1.5">
             <Label>Name</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Entität</Label>
+            <Select value={entityType} onValueChange={(v) => setEntityType(v as typeof entityType)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ENTITIES.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <Label>Feld</Label>
@@ -108,11 +121,15 @@ export default function SmartViewsPage() {
           </div>
           <div className="flex items-end gap-2">
             <div className="flex items-center gap-2">
-              <Switch checked={isPowerDialerList} onCheckedChange={setIsPowerDialerList} />
+              <Switch
+                checked={entityType === "PERSON" && isPowerDialerList}
+                onCheckedChange={setIsPowerDialerList}
+                disabled={entityType !== "PERSON"}
+              />
               <Label>Power-Dialer-Liste</Label>
             </div>
           </div>
-          <div className="sm:col-span-2 lg:col-span-5">
+          <div className="sm:col-span-2 lg:col-span-6">
             <Button onClick={handleCreate} disabled={!name || create.isPending}>
               Smart View erstellen
             </Button>

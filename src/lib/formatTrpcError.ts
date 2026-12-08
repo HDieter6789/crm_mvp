@@ -45,6 +45,7 @@ const FIELD_LABELS: Record<string, string> = {
   type: "Typ",
   appliesToEntity: "Gilt für",
   entityType: "Entität",
+  isPowerDialerList: "Power-Dialer-Liste",
   filterConfig: "",
   conditions: "Bedingung",
   actions: "Aktion",
