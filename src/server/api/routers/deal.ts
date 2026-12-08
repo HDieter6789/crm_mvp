@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import {
   assertValid,
   buildEntityStateWithCustomFields,
@@ -8,9 +8,11 @@ import {
 } from "@/server/validation/engine";
 import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
 import { exportDealToErp } from "@/server/erp/exportDeal";
+import { hasBeenClosedWon } from "@/server/deals/closedWon";
 import { describeError } from "@/server/describeError";
 import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
+import { clearable, definedOnly } from "../clearable";
 
 const dealStageSchema = z.enum([
   "LEAD",
@@ -25,12 +27,13 @@ const customFieldsSchema = z
   .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
   .optional();
 
-const dealInput = z.object({
+const dealFields = z.object({
   title: z.string().min(1),
   amount: z.number().nonnegative(),
-  stage: dealStageSchema.default("LEAD"),
-  companyId: z.string().optional(),
-  personId: z.string().optional(),
+  stage: dealStageSchema,
+  // Optional relations: undefined = unchanged, "" / null = clear (see clearable).
+  companyId: z.string().nullish(),
+  personId: z.string().nullish(),
   /**
    * Optional custom field values submitted alongside the core deal, keyed
    * by fieldKey, e.g. `{ decisionMaker: "Jane Doe" }`. Validated together
@@ -40,6 +43,12 @@ const dealInput = z.object({
    */
   customFields: customFieldsSchema,
 });
+
+const dealInput = dealFields.extend({ stage: dealStageSchema.default("LEAD") });
+
+// No default for `stage` here: zod 4 applies defaults even inside
+// .partial(), which would move every deal updated without `stage` to LEAD.
+const dealUpdateInput = dealFields.partial().extend({ id: z.string() });
 
 async function runDealValidation(
   db: Parameters<typeof assertValid>[0],
@@ -62,7 +71,7 @@ async function runDealValidation(
 }
 
 export const dealRouter = createTRPCRouter({
-  list: protectedProcedure.query(({ ctx }) =>
+  list: crmProcedure.query(({ ctx }) =>
     ctx.db.deal.findMany({
       include: { company: true, person: true },
       orderBy: { createdAt: "desc" },
@@ -70,7 +79,7 @@ export const dealRouter = createTRPCRouter({
   ),
 
   /** Deals grouped by stage, shaped for the kanban board. */
-  kanbanBoard: protectedProcedure.query(async ({ ctx }) => {
+  kanbanBoard: crmProcedure.query(async ({ ctx }) => {
     const deals = await ctx.db.deal.findMany({
       include: { company: true, person: true },
       orderBy: { updatedAt: "desc" },
@@ -89,16 +98,25 @@ export const dealRouter = createTRPCRouter({
     }));
   }),
 
-  getById: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
-    ctx.db.deal.findUniqueOrThrow({
+  getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
+    const deal = await ctx.db.deal.findUnique({
       where: { id: input },
       include: { company: true, person: true },
-    })
-  ),
+    });
+    if (!deal) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Deal nicht gefunden." });
+    }
+    return deal;
+  }),
 
-  create: protectedProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
-    const { customFields, ...core } = input;
-    await runDealValidation(ctx.db, core, customFields);
+  create: crmProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
+    const { customFields, ...rest } = input;
+    const core = {
+      ...rest,
+      companyId: clearable(rest.companyId),
+      personId: clearable(rest.personId),
+    };
+    await runDealValidation(ctx.db, definedOnly(core), customFields);
 
     const deal = await ctx.db.deal.create({ data: core });
 
@@ -119,18 +137,27 @@ export const dealRouter = createTRPCRouter({
    *     WorkflowDefinitions can react (see src/server/workflow-engine).
    *  3. If the new stage is CLOSED_WON, triggers the ERP dual-write log
    *     (src/server/erp/exportDeal.ts).
+   * A deal that was won before and re-enters CLOSED_WON (won → NEGOTIATION
+   * → won) is not a new win: step 2 is skipped so the win workflows
+   * (onboarding project, kickoff task, webhook) don't run twice, and step 3
+   * only retries a FAILED export.
    */
-  update: protectedProcedure
-    .input(dealInput.partial().extend({ id: z.string() }))
+  update: crmProcedure
+    .input(dealUpdateInput)
     .mutation(async ({ ctx, input }) => {
-      const { customFields, ...core } = input;
+      const { customFields, ...rest } = input;
+      const core = {
+        ...rest,
+        companyId: clearable(rest.companyId),
+        personId: clearable(rest.personId),
+      };
       const before = await ctx.db.deal.findUniqueOrThrow({
         where: { id: input.id },
       });
 
       const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "DEAL", input.id);
 
-      const merged = { ...before, ...core };
+      const merged = { ...before, ...definedOnly(core) };
       await runDealValidation(ctx.db, merged, customFields, persistedCustomFields);
 
       const after = await ctx.db.deal.update({
@@ -159,15 +186,30 @@ export const dealRouter = createTRPCRouter({
       // functions log their own errors and never throw (ERP failures land in
       // ErpExportLog as FAILED); the try/catch here only guards that contract.
       if (core.stage && core.stage !== before.stage) {
-        try {
-          await runWorkflowsForEvent(ctx.db, {
-            entity: "DEAL",
-            event: "STATUS_CHANGED",
-            before: before as unknown as Record<string, unknown>,
-            after: after as unknown as Record<string, unknown> & { id: string },
-          });
-        } catch (err) {
-          console.error(`[deal.update] Workflows for deal ${after.id} failed: ${describeError(err)}`);
+        let wonBefore = false;
+        if (after.stage === "CLOSED_WON") {
+          try {
+            wonBefore = await hasBeenClosedWon(ctx.db, after.id);
+          } catch (err) {
+            console.error(`[deal.update] Win check for deal ${after.id} failed: ${describeError(err)}`);
+          }
+        }
+
+        if (wonBefore) {
+          console.info(
+            `[deal.update] Deal ${after.id} re-entered CLOSED_WON — workflows skipped (already won before).`
+          );
+        } else {
+          try {
+            await runWorkflowsForEvent(ctx.db, {
+              entity: "DEAL",
+              event: "STATUS_CHANGED",
+              before: before as unknown as Record<string, unknown>,
+              after: after as unknown as Record<string, unknown> & { id: string },
+            });
+          } catch (err) {
+            console.error(`[deal.update] Workflows for deal ${after.id} failed: ${describeError(err)}`);
+          }
         }
 
         if (after.stage === "CLOSED_WON") {

@@ -16,6 +16,17 @@ export const createRecord: ActionExecutor = async (config, ctx) => {
       );
       return;
     }
+    // One onboarding project per deal, even if the workflow fires again.
+    const existing = await ctx.db.onboardingProject.findFirst({
+      where: { dealId: ctx.entityId },
+      select: { id: true },
+    });
+    if (existing) {
+      console.info(
+        `[workflow-engine] OnboardingProject ${existing.id} already exists for deal ${ctx.entityId} — skipping.`
+      );
+      return;
+    }
     const dealTitle =
       typeof ctx.after.title === "string" ? ctx.after.title : ctx.entityId;
     await ctx.db.onboardingProject.create({

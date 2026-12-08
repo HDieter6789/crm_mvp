@@ -1,16 +1,31 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
+import { clearable, definedOnly } from "../clearable";
 
 const personInput = z.object({
   firstName: z.string().min(1),
   lastName: z.string().min(1),
-  email: z.string().email().optional().or(z.literal("")),
-  phone: z.string().optional(),
-  jobTitle: z.string().optional(),
-  companyId: z.string().optional(),
+  // Optional columns: undefined = unchanged, "" / null = clear (see clearable).
+  email: z.string().email().or(z.literal("")).nullish(),
+  phone: z.string().nullish(),
+  jobTitle: z.string().nullish(),
+  companyId: z.string().nullish(),
 });
+
+type PersonInput = Partial<z.infer<typeof personInput>>;
+
+function toPersonData(input: PersonInput) {
+  return {
+    firstName: input.firstName,
+    lastName: input.lastName,
+    email: clearable(input.email),
+    phone: clearable(input.phone),
+    jobTitle: clearable(input.jobTitle),
+    companyId: clearable(input.companyId),
+  };
+}
 
 async function runValidation(
   db: Parameters<typeof assertValid>[0],
@@ -27,7 +42,7 @@ async function runValidation(
 }
 
 export const personRouter = createTRPCRouter({
-  list: protectedProcedure
+  list: crmProcedure
     .input(z.object({ search: z.string().optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.person.findMany({
@@ -46,11 +61,14 @@ export const personRouter = createTRPCRouter({
       })
     ),
 
-  getById: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
-    const person = await ctx.db.person.findUniqueOrThrow({
+  getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
+    const person = await ctx.db.person.findUnique({
       where: { id: input },
       include: { company: true },
     });
+    if (!person) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Kontakt nicht gefunden." });
+    }
     const tasks = await ctx.db.task.findMany({
       where: {
         OR: [
@@ -70,7 +88,7 @@ export const personRouter = createTRPCRouter({
    * src/components/contacts/ActivityTimeline.tsx) since the dataset per
    * contact is small.
    */
-  getTimeline: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getTimeline: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const [events, calls, tasks] = await Promise.all([
       ctx.db.activityEvent.findMany({
         where: { entityType: "PERSON", entityId: input },
@@ -127,39 +145,23 @@ export const personRouter = createTRPCRouter({
     return timeline;
   }),
 
-  create: protectedProcedure.input(personInput).mutation(async ({ ctx, input }) => {
-    await runValidation(ctx.db, { ...input });
+  create: crmProcedure.input(personInput).mutation(async ({ ctx, input }) => {
+    const data = toPersonData(input);
+    await runValidation(ctx.db, definedOnly(data));
     return ctx.db.person.create({
-      data: {
-        firstName: input.firstName,
-        lastName: input.lastName,
-        email: input.email || undefined,
-        phone: input.phone,
-        jobTitle: input.jobTitle,
-        companyId: input.companyId,
-      },
+      data: { ...data, firstName: input.firstName, lastName: input.lastName },
     });
   }),
 
-  update: protectedProcedure
+  update: crmProcedure
     .input(personInput.partial().extend({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const existing = await ctx.db.person.findUniqueOrThrow({
         where: { id: input.id },
       });
-      const merged = { ...existing, ...input };
-      await runValidation(ctx.db, merged);
+      const data = toPersonData(input);
+      await runValidation(ctx.db, { ...existing, ...definedOnly(data) });
 
-      return ctx.db.person.update({
-        where: { id: input.id },
-        data: {
-          firstName: input.firstName,
-          lastName: input.lastName,
-          email: input.email || undefined,
-          phone: input.phone,
-          jobTitle: input.jobTitle,
-          companyId: input.companyId,
-        },
-      });
+      return ctx.db.person.update({ where: { id: input.id }, data });
     }),
 });
