@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "@/lib/trpc/client";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,7 +43,7 @@ function LoginForm() {
       router.push(safeRedirectTarget(searchParams.get("from")));
       router.refresh();
     },
-    onError: (err) => setError(err.message),
+    onError: (err) => setError(formatTrpcError(err)),
   });
 
   return (

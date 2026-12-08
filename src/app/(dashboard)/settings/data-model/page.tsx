@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 const ENTITIES = ["COMPANY", "PERSON", "DEAL"] as const;
 const FIELD_TYPES = ["TEXT", "NUMBER", "DATE", "BOOLEAN", "RELATION", "FORMULA"] as const;
@@ -49,7 +50,7 @@ export default function DataModelSettingsPage() {
       setLabel("");
       await utils.customField.listDefinitions.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   return (

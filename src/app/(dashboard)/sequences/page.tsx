@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 const CHANNELS = ["EMAIL", "LINKEDIN", "SMS", "CALL"] as const;
 
@@ -48,7 +49,7 @@ export default function SequencesPage() {
       setSteps([{ dayOffset: 0, channel: "EMAIL", content: "" }]);
       await utils.sequence.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   function updateStep(index: number, patch: Partial<DraftStep>) {

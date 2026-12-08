@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { adminProcedure, createTRPCRouter, protectedProcedure } from "../trpc";
+import { adminProcedure, createTRPCRouter, crmProcedure } from "../trpc";
 import {
   assertSafeWebhookUrl,
   WebhookUrlError,
@@ -44,7 +44,7 @@ async function validateWebhookActions(actions: z.infer<typeof actionSchema>[]) {
 }
 
 export const workflowRouter = createTRPCRouter({
-  list: protectedProcedure.query(({ ctx }) =>
+  list: crmProcedure.query(({ ctx }) =>
     ctx.db.workflowDefinition.findMany({ orderBy: { createdAt: "desc" } })
   ),
 

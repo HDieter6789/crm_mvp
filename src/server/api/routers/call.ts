@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 
 export const callRouter = createTRPCRouter({
-  listForPerson: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
+  listForPerson: crmProcedure.input(z.string()).query(({ ctx, input }) =>
     ctx.db.call.findMany({
       where: { personId: input },
       orderBy: { createdAt: "desc" },
@@ -14,7 +14,7 @@ export const callRouter = createTRPCRouter({
    * call — see src/components/dialer/PowerDialerBar.tsx `initiateTwilioCall()`
    * for the stubbed real-time call leg. This only records the outcome.
    */
-  create: protectedProcedure
+  create: crmProcedure
     .input(
       z.object({
         personId: z.string(),

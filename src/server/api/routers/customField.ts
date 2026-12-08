@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 const fieldTypeSchema = z.enum([
@@ -13,7 +13,7 @@ const fieldTypeSchema = z.enum([
 ]);
 
 export const customFieldRouter = createTRPCRouter({
-  listDefinitions: protectedProcedure
+  listDefinitions: crmProcedure
     .input(z.object({ appliesToEntity: entityTypeSchema.optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.customFieldDefinition.findMany({
@@ -24,17 +24,17 @@ export const customFieldRouter = createTRPCRouter({
       })
     ),
 
-  createDefinition: protectedProcedure
+  createDefinition: crmProcedure
     .input(
       z.object({
         fieldKey: z
           .string()
-          .min(1)
+          .min(1, "fieldKey darf nicht leer sein.")
           .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/, {
             message:
               "fieldKey muss mit einem Buchstaben beginnen und darf nur Buchstaben, Zahlen und _ enthalten.",
           }),
-        label: z.string().min(1),
+        label: z.string().min(1, "darf nicht leer sein"),
         type: fieldTypeSchema,
         appliesToEntity: entityTypeSchema,
         formulaExpression: z.string().optional(),
@@ -54,7 +54,7 @@ export const customFieldRouter = createTRPCRouter({
       })
     ),
 
-  getValuesForEntity: protectedProcedure
+  getValuesForEntity: crmProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
     .query(async ({ ctx, input }) => {
       const [definitions, values] = await Promise.all([
@@ -86,7 +86,7 @@ export const customFieldRouter = createTRPCRouter({
       });
     }),
 
-  upsertValue: protectedProcedure
+  upsertValue: crmProcedure
     .input(
       z.object({
         fieldDefinitionId: z.string(),

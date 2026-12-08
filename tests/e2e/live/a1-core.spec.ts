@@ -513,7 +513,10 @@ test("Deal: negativer Betrag wird abgelehnt (UI + API)", async () => {
   await gotoDeals();
   const negTitle = `${PREFIX} Deal Negativ`;
   const dialog = await createDealViaUi(negTitle, "-5");
-  await expect(page.locator("[data-sonner-toast]").filter({ hasText: /too_small|>=\s*0/i }).first()).toBeVisible();
+  // Readable German message since #25 (was raw Zod JSON).
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Betrag: muss ≥ 0 sein" }).first();
+  await expect(toast).toBeVisible();
+  await expect(toast).not.toContainText('"code"');
   await expect(dialog).toBeVisible();
   expect(await dealByTitle(negTitle)).toBeNull();
   await page.keyboard.press("Escape");

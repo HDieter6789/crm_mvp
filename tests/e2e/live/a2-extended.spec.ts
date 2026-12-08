@@ -404,9 +404,10 @@ test("Sequenz: negativer Tag wird abgelehnt (UI)", async () => {
   await stepRow.getByRole("spinbutton").fill("-1");
   await stepRow.getByRole("textbox").fill("x");
   await page.getByRole("button", { name: "Sequenz erstellen" }).click();
-  const toast = page.locator("[data-sonner-toast]").filter({ hasText: /too_small|>=\s*0/i }).first();
+  // Fixed in #25: readable German message instead of the raw Zod JSON.
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Schritt 1 – Tag: muss ≥ 0 sein" }).first();
   await expect(toast).toBeVisible();
-  note("ux", `Fehlermeldung bei negativem Tag ist roher Zod-JSON-Text: ${(await toast.innerText()).slice(0, 160)}`);
+  await expect(toast).not.toContainText('"code"');
   expect(await db.sequence.count({ where: { name } })).toBe(0);
 });
 
@@ -428,20 +429,23 @@ test("Sequenz: QA-Person einschreiben (tRPC) → Zähler in UI", async () => {
 });
 
 test("Sequenz: doppelte Einschreibung wird sauber abgelehnt (4xx statt 500)", async () => {
-  // BUG: SequenceEnrollment has @@unique([sequenceId, personId]), but
-  // sequence.enroll does not handle Prisma P2002 → HTTP 500.
-  test.fail();
+  // Fixed in #24: the @@unique([sequenceId, personId]) violation (P2002)
+  // is reported as CONFLICT instead of HTTP 500.
   const res = await trpcMutation("sequence.enroll", { sequenceId: sequence.id, personId: lead.id });
-  expect(res.status).toBeGreaterThanOrEqual(400);
-  expect(res.status).toBeLessThan(500);
+  expect(res.status).toBe(409);
+  expect(res.error?.data?.code).toBe("CONFLICT");
+  expect(res.error?.message).toContain("bereits eingeschrieben");
+  expect(await db.sequenceEnrollment.count({ where: { sequenceId: sequence.id } })).toBe(1);
 });
 
 test("Sequenz: Einschreibung unbekannter Person → 404 statt 500", async () => {
-  // BUG: sequence.enroll does not check that the person exists; the FK
-  // violation (Prisma P2003) surfaces as HTTP 500.
-  test.fail();
+  // Fixed in #24: the FK violation (Prisma P2003) is mapped to NOT_FOUND.
   const res = await trpcMutation("sequence.enroll", { sequenceId: sequence.id, personId: `${PREFIX}-missing` });
   expect(res.status).toBe(404);
+  expect(res.error?.message).toBe("Person nicht gefunden.");
+  const noSeq = await trpcMutation("sequence.enroll", { sequenceId: `${PREFIX}-missing`, personId: lead.id });
+  expect(noSeq.status).toBe(404);
+  expect(noSeq.error?.message).toBe("Sequenz nicht gefunden.");
 });
 
 test("Sequenz: bearbeiten / löschen / Einschreibung pausieren", async () => {
@@ -528,15 +532,15 @@ test("Lead Score: geloggter Anruf (Power Dialer → call.create) erhöht den Sco
 });
 
 test("Activity: Event für unbekannte Person → 404, kein verwaistes Event", async () => {
-  // BUG: activityEvent.create inserts the event first and only then calls
-  // recalculatePersonLeadScore → person.update throws P2025 → HTTP 500, and
-  // the orphaned ActivityEvent stays in the DB (no existence check, no
-  // transaction). COMPANY/DEAL events are not checked at all.
-  test.fail();
-  const missing = `${PREFIX}-missing-person`;
-  const res = await createActivity("NOTE", "PERSON", missing, { text: "orphan" });
-  expect(res.status).toBe(404);
-  expect(await db.activityEvent.count({ where: { entityId: missing } })).toBe(0);
+  // Fixed in #31: the target entity is checked before the event is written
+  // (PERSON, COMPANY and DEAL) → NOT_FOUND, nothing persisted.
+  for (const entityType of ["PERSON", "COMPANY", "DEAL"]) {
+    const missing = `${PREFIX}-missing-${entityType.toLowerCase()}`;
+    const res = await createActivity("NOTE", entityType, missing, { text: "orphan" });
+    expect(res.status, entityType).toBe(404);
+    expect(res.error?.data?.code).toBe("NOT_FOUND");
+    expect(await db.activityEvent.count({ where: { entityId: missing } }), entityType).toBe(0);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -610,12 +614,9 @@ test("Smart View: zwei Bedingungen (tRPC, UND) mit leadScore > 0 → nur QA-Lead
 });
 
 test("Smart View: numerisch aussehender Text-Wert (jobTitle equals 4711) über UI", async () => {
-  // BUG: the smart-view (and workflow) form converts every value that
-  // parses as a number into a JSON number. `jobTitle equals "4711"` is
-  // stored as `value: 4711`, and the strict `===` in evaluateCondition never
-  // matches the string column — text fields with numeric content (PLZ,
-  // Kundennummer, Telefon) cannot be filtered.
-  test.fail();
+  // Fixed in #26: the form keeps values of text fields as strings
+  // (previously `jobTitle equals "4711"` was stored as the number 4711 and
+  // never matched the string column).
   const name = `${PREFIX} SV Num`;
   await page.goto("/smart-views");
   await field("Name").getByRole("textbox").fill(name);
@@ -627,6 +628,7 @@ test("Smart View: numerisch aussehender Text-Wert (jobTitle equals 4711) über U
   await expect.poll(async () => (await db.smartView.findFirst({ where: { name } }))?.id).toBeTruthy();
   const view = await db.smartView.findFirst({ where: { name } });
   created.smartViewIds.add(view!.id);
+  expect(view!.filterConfig).toEqual({ conditions: [{ field: "jobTitle", operator: "equals", value: "4711" }] });
 
   const results = await trpcQuery("smartView.getResults", view!.id);
   const ids = (results.data as { people: { id: string }[] }).people.map((p) => p.id);
@@ -634,11 +636,9 @@ test("Smart View: numerisch aussehender Text-Wert (jobTitle equals 4711) über U
 });
 
 test("Smart View: entityType DEAL liefert gefilterte Deals", async () => {
-  // BUG: smartView.create accepts COMPANY/DEAL, but getResults always returns
-  // `people: []` for them (the code comment even claims an "unfiltered
-  // list" fallback). A saved DEAL view silently never shows anything.
-  test.fail();
+  // Fixed in #26: getResults filters deals/companies for DEAL/COMPANY views.
   const dealId = await createDeal(`${PREFIX} SV-Deal`, 10);
+  const otherDealId = await createDeal(`${PREFIX} SV-Other`, 10);
   const res = await trpcMutation("smartView.create", {
     name: `${PREFIX} SV Deals`,
     entityType: "DEAL",
@@ -648,14 +648,29 @@ test("Smart View: entityType DEAL liefert gefilterte Deals", async () => {
   const id = (res.data as { id: string }).id;
   created.smartViewIds.add(id);
   const results = await trpcQuery("smartView.getResults", id);
-  expect(JSON.stringify(results.data)).toContain(dealId);
+  expect(results.status).toBe(200);
+  const data = results.data as { deals: { id: string }[]; people: unknown[]; companies: unknown[] };
+  expect(data.deals.map((d) => d.id)).toEqual([dealId]);
+  expect(data.deals.map((d) => d.id)).not.toContain(otherDealId);
+  expect(data.people).toEqual([]);
+  expect(data.companies).toEqual([]);
+
+  // Power-Dialer lists only make sense for people.
+  const dialer = await trpcMutation("smartView.create", {
+    name: `${PREFIX} SV Deals Dialer`,
+    entityType: "DEAL",
+    filterConfig: { conditions: [] },
+    isPowerDialerList: true,
+  });
+  if (dialer.status === 200) created.smartViewIds.add((dialer.data as { id: string }).id);
+  expect(dialer.status).toBe(400);
 });
 
 test("Smart View: unbekannte ID → 404 statt 500", async () => {
-  // BUG: getResults uses findUniqueOrThrow without mapping P2025 → HTTP 500.
-  test.fail();
+  // Fixed in #26: P2025 from findUniqueOrThrow is mapped to NOT_FOUND.
   const res = await trpcQuery("smartView.getResults", `${PREFIX}-missing`);
   expect(res.status).toBe(404);
+  expect(res.error?.data?.code).toBe("NOT_FOUND");
 });
 
 test("Smart View: löschen", async () => {
@@ -934,10 +949,8 @@ test("Custom Fields: ungültiger fieldKey → 400 mit verständlicher Meldung (t
 });
 
 test("Custom Fields: ungültiger fieldKey in der UI → lesbare Meldung statt Zod-JSON", async () => {
-  // BUG (P2/UX): the toast shows err.message verbatim, which for input
-  // validation errors is the raw JSON-serialized Zod issue array
-  // ('[{"origin":"string","code":"invalid_format",…}]').
-  test.fail();
+  // Fixed in #25: the toast used to show err.message verbatim, i.e. the raw
+  // JSON-serialized Zod issue array ('[{"origin":"string",…}]').
   await page.goto("/settings/data-model");
   await page.getByPlaceholder("z. B. decisionMaker").fill("1-ungültig");
   await page.getByPlaceholder("z. B. Entscheider").fill(`${PREFIX} ungültig`);
@@ -945,6 +958,8 @@ test("Custom Fields: ungültiger fieldKey in der UI → lesbare Meldung statt Zo
   const toast = page.locator("[data-sonner-toast]").filter({ hasText: "fieldKey muss" }).first();
   await expect(toast).toBeVisible();
   await expect(toast).not.toContainText('"code"');
+  await expect(toast).toContainText("fieldKey muss mit einem Buchstaben beginnen und darf nur Buchstaben, Zahlen und _ enthalten.");
+  await expect(toast).not.toContainText("[");
 });
 
 test("Custom Fields: doppelter fieldKey → 409/400 statt 500", async () => {

@@ -23,6 +23,8 @@ import {
 } from "@/components/ui/select";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
+import { parseConditionValue } from "@/lib/conditionValue";
 
 const ENTITIES = ["COMPANY", "PERSON", "DEAL"] as const;
 const OPERATORS = ["equals", "notEquals", "greaterThan", "lessThan", "contains"] as const;
@@ -64,12 +66,12 @@ export default function WorkflowsPage() {
       setName("");
       await utils.workflow.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   const toggleActive = trpc.workflow.toggleActive.useMutation({
     onSuccess: () => utils.workflow.list.invalidate(),
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   function handleCreate() {
@@ -91,7 +93,8 @@ export default function WorkflowsPage() {
       conditions: conditions.map((c) => ({
         field: c.field,
         operator: c.operator,
-        value: Number.isNaN(Number(c.value)) ? c.value : Number(c.value),
+        // Typed per field: numbers only for numeric columns (#26).
+        value: parseConditionValue(triggerEntity, c.field, c.value),
       })),
       actions: parsedActions,
     });

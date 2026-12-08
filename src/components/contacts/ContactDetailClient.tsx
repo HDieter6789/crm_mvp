@@ -1,6 +1,7 @@
 "use client";
 
 import { trpc } from "@/lib/trpc/client";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 import {
   Card,
   CardContent,
@@ -23,7 +24,7 @@ export function ContactDetailClient({ personId }: { personId: string }) {
   if (person.error || !person.data) {
     return (
       <p className="text-sm text-destructive">
-        Kontakt konnte nicht geladen werden: {person.error?.message}
+        Kontakt konnte nicht geladen werden: {person.error ? formatTrpcError(person.error) : null}
       </p>
     );
   }
