@@ -53,22 +53,22 @@ export const protectedProcedure = t.procedure.use(({ ctx, next }) => {
 
 /**
  * Like `protectedProcedure`, but maps Prisma client errors to tRPC codes
- * (P2002 → CONFLICT, P2025 → NOT_FOUND, see ./prismaErrors.ts) instead of
- * letting them surface as HTTP 500. Every other error passes through
- * unchanged. Used by the person/company/deal routers; other routers can
- * switch over once their tests expect the mapped codes.
+ * (P2002 → CONFLICT, P2025 → NOT_FOUND, P2003 → NOT_FOUND/BAD_REQUEST, see
+ * ./prismaErrors.ts) instead of letting them surface as HTTP 500. Errors a
+ * resolver already turned into a TRPCError keep their code and message;
+ * everything else passes through unchanged. Used by all CRM routers.
  */
 export const crmProcedure = protectedProcedure.use(async ({ next }) => {
   const result = await next();
-  if (!result.ok) {
+  if (!result.ok && result.error.code === "INTERNAL_SERVER_ERROR") {
     const mapped = mapPrismaError(result.error.cause);
     if (mapped) throw mapped;
   }
   return result;
 });
 
-/** Like `protectedProcedure`, but additionally requires role ADMIN. */
-export const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
+/** Like `crmProcedure`, but additionally requires role ADMIN. */
+export const adminProcedure = crmProcedure.use(({ ctx, next }) => {
   if (ctx.session.role !== "ADMIN") {
     throw new TRPCError({
       code: "FORBIDDEN",

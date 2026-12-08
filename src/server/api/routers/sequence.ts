@@ -1,15 +1,17 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { Prisma } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 
 export const sequenceRouter = createTRPCRouter({
-  list: protectedProcedure.query(({ ctx }) =>
+  list: crmProcedure.query(({ ctx }) =>
     ctx.db.sequence.findMany({
       include: { steps: { orderBy: { dayOffset: "asc" } }, enrollments: true },
       orderBy: { createdAt: "desc" },
     })
   ),
 
-  create: protectedProcedure
+  create: crmProcedure
     .input(
       z.object({
         name: z.string().min(1),
@@ -32,11 +34,27 @@ export const sequenceRouter = createTRPCRouter({
       })
     ),
 
-  enroll: protectedProcedure
+  /**
+   * Enrolls a person. A second enrollment of the same person violates
+   * @@unique([sequenceId, personId]) → CONFLICT; an unknown sequence/person
+   * violates the FK (P2003) → NOT_FOUND via crmProcedure.
+   */
+  enroll: crmProcedure
     .input(z.object({ sequenceId: z.string(), personId: z.string() }))
-    .mutation(({ ctx, input }) =>
-      ctx.db.sequenceEnrollment.create({
-        data: { sequenceId: input.sequenceId, personId: input.personId },
-      })
-    ),
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await ctx.db.sequenceEnrollment.create({
+          data: { sequenceId: input.sequenceId, personId: input.personId },
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Person ist in dieser Sequenz bereits eingeschrieben.",
+            cause: err,
+          });
+        }
+        throw err;
+      }
+    }),
 });

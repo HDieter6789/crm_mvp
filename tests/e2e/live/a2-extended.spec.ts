@@ -428,20 +428,23 @@ test("Sequenz: QA-Person einschreiben (tRPC) → Zähler in UI", async () => {
 });
 
 test("Sequenz: doppelte Einschreibung wird sauber abgelehnt (4xx statt 500)", async () => {
-  // BUG: SequenceEnrollment has @@unique([sequenceId, personId]), but
-  // sequence.enroll does not handle Prisma P2002 → HTTP 500.
-  test.fail();
+  // Fixed in #24: the @@unique([sequenceId, personId]) violation (P2002)
+  // is reported as CONFLICT instead of HTTP 500.
   const res = await trpcMutation("sequence.enroll", { sequenceId: sequence.id, personId: lead.id });
-  expect(res.status).toBeGreaterThanOrEqual(400);
-  expect(res.status).toBeLessThan(500);
+  expect(res.status).toBe(409);
+  expect(res.error?.data?.code).toBe("CONFLICT");
+  expect(res.error?.message).toContain("bereits eingeschrieben");
+  expect(await db.sequenceEnrollment.count({ where: { sequenceId: sequence.id } })).toBe(1);
 });
 
 test("Sequenz: Einschreibung unbekannter Person → 404 statt 500", async () => {
-  // BUG: sequence.enroll does not check that the person exists; the FK
-  // violation (Prisma P2003) surfaces as HTTP 500.
-  test.fail();
+  // Fixed in #24: the FK violation (Prisma P2003) is mapped to NOT_FOUND.
   const res = await trpcMutation("sequence.enroll", { sequenceId: sequence.id, personId: `${PREFIX}-missing` });
   expect(res.status).toBe(404);
+  expect(res.error?.message).toBe("Person nicht gefunden.");
+  const noSeq = await trpcMutation("sequence.enroll", { sequenceId: `${PREFIX}-missing`, personId: lead.id });
+  expect(noSeq.status).toBe(404);
+  expect(noSeq.error?.message).toBe("Sequenz nicht gefunden.");
 });
 
 test("Sequenz: bearbeiten / löschen / Einschreibung pausieren", async () => {

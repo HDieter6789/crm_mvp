@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import { syncSipgateHistory } from "@/server/integrations/sipgate/sync";
 import { SipgateConfigError } from "@/server/integrations/sipgate/client";
 import { TRPCError } from "@trpc/server";
@@ -10,7 +10,7 @@ import { TRPCError } from "@trpc/server";
  * on the integrations settings page, which calls `sync`.
  */
 export const sipgateRouter = createTRPCRouter({
-  sync: protectedProcedure.mutation(async ({ ctx }) => {
+  sync: crmProcedure.mutation(async ({ ctx }) => {
     try {
       return await syncSipgateHistory(ctx.db);
     } catch (err) {
@@ -22,7 +22,7 @@ export const sipgateRouter = createTRPCRouter({
   }),
 
   /** Recent synced log rows, newest first, for the integrations settings page. */
-  recentLogs: protectedProcedure
+  recentLogs: crmProcedure
     .input(z.object({ onlyUnmatched: z.boolean().optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.sipgateCallLog.findMany({
@@ -33,7 +33,7 @@ export const sipgateRouter = createTRPCRouter({
       })
     ),
 
-  stats: protectedProcedure.query(async ({ ctx }) => {
+  stats: crmProcedure.query(async ({ ctx }) => {
     const [total, unmatched, lastSynced] = await Promise.all([
       ctx.db.sipgateCallLog.count(),
       ctx.db.sipgateCallLog.count({ where: { personId: null } }),

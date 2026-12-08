@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 
 export const taskRouter = createTRPCRouter({
-  listForEntity: protectedProcedure
+  listForEntity: crmProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
     .query(({ ctx, input }) =>
       ctx.db.task.findMany({
@@ -18,7 +18,7 @@ export const taskRouter = createTRPCRouter({
       })
     ),
 
-  create: protectedProcedure
+  create: crmProcedure
     .input(
       z.object({
         title: z.string().min(1),
@@ -31,7 +31,7 @@ export const taskRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) => ctx.db.task.create({ data: input })),
 
-  toggleDone: protectedProcedure
+  toggleDone: crmProcedure
     .input(z.object({ id: z.string(), done: z.boolean() }))
     .mutation(({ ctx, input }) =>
       ctx.db.task.update({ where: { id: input.id }, data: { done: input.done } })

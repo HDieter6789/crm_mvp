@@ -39,8 +39,32 @@ describe("mapPrismaError", () => {
     assert.equal(mapped?.message, "Datensatz nicht gefunden.");
   });
 
+  it("maps P2003 on create/update to NOT_FOUND naming the missing target", () => {
+    const mapped = mapPrismaError(
+      prismaError("P2003", { modelName: "SequenceEnrollment", constraint: "SequenceEnrollment_personId_fkey" })
+    );
+    assert.equal(mapped?.code, "NOT_FOUND");
+    assert.equal(mapped?.message, "Person nicht gefunden.");
+    // Older engines report field_name with an " (index)" suffix.
+    assert.equal(
+      mapPrismaError(prismaError("P2003", { field_name: "SequenceEnrollment_sequenceId_fkey (index)" }))?.message,
+      "Sequenz nicht gefunden."
+    );
+    const unknown = mapPrismaError(prismaError("P2003", { field_name: "companyId" }));
+    assert.equal(unknown?.code, "NOT_FOUND");
+    assert.equal(unknown?.message, "Verknüpfter Datensatz nicht gefunden.");
+  });
+
+  it("maps P2003 on delete of a still-referenced record to BAD_REQUEST", () => {
+    const mapped = mapPrismaError(
+      prismaError("P2003", { modelName: "Person", constraint: "SequenceEnrollment_personId_fkey" })
+    );
+    assert.equal(mapped?.code, "BAD_REQUEST");
+    assert.equal(mapped?.message, "Datensatz wird noch verwendet und kann nicht gelöscht werden.");
+  });
+
   it("leaves every other error alone", () => {
-    assert.equal(mapPrismaError(prismaError("P2003", { field_name: "companyId" })), null);
+    assert.equal(mapPrismaError(prismaError("P2010")), null);
     assert.equal(mapPrismaError(new Error("P2002")), null);
     assert.equal(mapPrismaError(Object.assign(new Error("x"), { code: "P2002" })), null);
     assert.equal(mapPrismaError(new TRPCError({ code: "BAD_REQUEST" })), null);

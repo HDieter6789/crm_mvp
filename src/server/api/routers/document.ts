@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 
@@ -13,7 +13,7 @@ const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
  * resulting link.
  */
 export const documentRouter = createTRPCRouter({
-  listForEntity: protectedProcedure
+  listForEntity: crmProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
     .query(({ ctx, input }) =>
       ctx.db.document.findMany({
@@ -22,7 +22,7 @@ export const documentRouter = createTRPCRouter({
       })
     ),
 
-  create: protectedProcedure
+  create: crmProcedure
     .input(
       z.object({
         filename: z.string().min(1),
