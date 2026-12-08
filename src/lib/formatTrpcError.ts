@@ -53,6 +53,8 @@ const FIELD_LABELS: Record<string, string> = {
   operator: "Operator",
   value: "Wert",
   config: "Konfiguration",
+  model: "Modell",
+  assignedToId: "Zuständig",
   triggerEntity: "Trigger-Entität",
   triggerEvent: "Trigger-Event",
   description: "Beschreibung",

@@ -2,7 +2,7 @@ import type { CrmEntityType, PrismaClient } from "@prisma/client";
 
 /**
  * Loads the persisted custom field values of one record, keyed by
- * `fieldKey` — the read counterpart of upsertCustomFieldValuesByKey
+ * `fieldKey` — the read counterpart of resolveCustomFieldValuesByKey
  * (./upsertByKey.ts). Only definitions attached to the built-in
  * `entityType` (appliesToEntity) are considered. The value is taken from the
  * column matching the definition's type; an empty column yields `null`.

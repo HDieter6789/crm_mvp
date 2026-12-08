@@ -1,5 +1,8 @@
 import type { ActionExecutor } from "../types";
 
+/** Models createRecord can create; workflow.create rejects any other (#27). */
+export const CREATE_RECORD_MODELS = ["OnboardingProject"] as const;
+
 /**
  * Creates a record as a side effect of a workflow. Only `OnboardingProject`
  * is implemented for real right now (the brief's example: Deal closes won

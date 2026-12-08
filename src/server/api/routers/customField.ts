@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, crmProcedure } from "../trpc";
+import { assertEntityExists, ENTITY_LABELS } from "../entityExists";
+import { toCustomFieldColumns } from "@/server/customFields/values";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
 const fieldTypeSchema = z.enum([
@@ -41,8 +44,27 @@ export const customFieldRouter = createTRPCRouter({
         config: z.record(z.string(), z.unknown()).optional(),
       })
     )
-    .mutation(({ ctx, input }) =>
-      ctx.db.customFieldDefinition.create({
+    .mutation(async ({ ctx, input }) => {
+      // @@unique([fieldKey, appliesToEntity, customObjectId]) never fires for
+      // built-in entities: customObjectId is NULL there and Postgres treats
+      // NULLs as distinct (#28). Until a partial unique index exists, the
+      // duplicate check lives here (a concurrent double-submit can still
+      // slip through).
+      const duplicate = await ctx.db.customFieldDefinition.findFirst({
+        where: {
+          fieldKey: input.fieldKey,
+          appliesToEntity: input.appliesToEntity,
+          customObjectId: null,
+        },
+        select: { id: true },
+      });
+      if (duplicate) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `Feld-Key existiert bereits: „${input.fieldKey}“ ist für ${ENTITY_LABELS[input.appliesToEntity]} schon vergeben.`,
+        });
+      }
+      return ctx.db.customFieldDefinition.create({
         data: {
           fieldKey: input.fieldKey,
           label: input.label,
@@ -51,8 +73,8 @@ export const customFieldRouter = createTRPCRouter({
           formulaExpression: input.formulaExpression,
           config: input.config as unknown as Prisma.InputJsonValue | undefined,
         },
-      })
-    ),
+      });
+    }),
 
   getValuesForEntity: crmProcedure
     .input(z.object({ entityType: entityTypeSchema, entityId: z.string() }))
@@ -100,35 +122,17 @@ export const customFieldRouter = createTRPCRouter({
         where: { id: input.fieldDefinitionId },
       });
 
-      const data: {
-        valueText: string | null;
-        valueNumber: number | null;
-        valueDate: Date | null;
-        valueBoolean: boolean | null;
-      } = {
-        valueText: null,
-        valueNumber: null,
-        valueDate: null,
-        valueBoolean: null,
-      };
-
-      switch (definition.type) {
-        case "TEXT":
-        case "RELATION":
-        case "FORMULA":
-          data.valueText = input.value === null ? null : String(input.value);
-          break;
-        case "NUMBER":
-          data.valueNumber = input.value === null ? null : Number(input.value);
-          break;
-        case "DATE":
-          data.valueDate =
-            input.value === null ? null : new Date(String(input.value));
-          break;
-        case "BOOLEAN":
-          data.valueBoolean = input.value === null ? null : Boolean(input.value);
-          break;
+      if (definition.appliesToEntity !== input.entityType) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Feld „${definition.label}“ gilt nicht für ${ENTITY_LABELS[input.entityType]}.`,
+        });
       }
+      await assertEntityExists(ctx.db, input.entityType, input.entityId);
+
+      // Throws CustomFieldValueError → BAD_REQUEST (see crmProcedure) for
+      // values that don't fit the field type, e.g. "abc" for NUMBER (#28).
+      const data = toCustomFieldColumns(definition.type, input.value, definition.label);
 
       return ctx.db.customFieldValue.upsert({
         where: {

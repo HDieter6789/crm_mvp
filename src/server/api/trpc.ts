@@ -4,6 +4,7 @@ import { z, ZodError } from "zod";
 import { db } from "@/server/db";
 import { getSession } from "@/server/auth/session";
 import { mapPrismaError } from "./prismaErrors";
+import { CustomFieldValueError } from "@/server/customFields/values";
 import { germanZodErrorMap } from "@/lib/zodGerman";
 
 // German default messages for every input schema (#25).
@@ -67,14 +68,20 @@ export const protectedProcedure = t.procedure.use(({ ctx, next }) => {
 /**
  * Like `protectedProcedure`, but maps Prisma client errors to tRPC codes
  * (P2002 → CONFLICT, P2025 → NOT_FOUND, P2003 → NOT_FOUND/BAD_REQUEST, see
- * ./prismaErrors.ts) instead of letting them surface as HTTP 500. Errors a
- * resolver already turned into a TRPCError keep their code and message;
- * everything else passes through unchanged. Used by all CRM routers.
+ * ./prismaErrors.ts) instead of letting them surface as HTTP 500, and a
+ * custom field value that doesn't fit its field type (CustomFieldValueError,
+ * #28) to BAD_REQUEST. Errors a resolver already turned into a TRPCError keep
+ * their code and message; everything else passes through unchanged. Used by
+ * all CRM routers.
  */
 export const crmProcedure = protectedProcedure.use(async ({ next }) => {
   const result = await next();
   if (!result.ok && result.error.code === "INTERNAL_SERVER_ERROR") {
-    const mapped = mapPrismaError(result.error.cause);
+    const cause = result.error.cause;
+    if (cause instanceof CustomFieldValueError) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: cause.message, cause });
+    }
+    const mapped = mapPrismaError(cause);
     if (mapped) throw mapped;
   }
   return result;

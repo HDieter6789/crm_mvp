@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, crmProcedure, type TRPCContext } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
+import { assertEntityExists } from "../entityExists";
 import { recalculatePersonLeadScore } from "@/server/leadScoring/engine";
 
 const entityTypeSchema = z.enum(["COMPANY", "PERSON", "DEAL"]);
@@ -13,36 +13,6 @@ const eventTypeSchema = z.enum([
   "DEAL_UPDATE",
   "FORM_SUBMIT",
 ]);
-
-const ENTITY_LABELS: Record<z.infer<typeof entityTypeSchema>, string> = {
-  PERSON: "Person",
-  COMPANY: "Firma",
-  DEAL: "Deal",
-};
-
-/**
- * ActivityEvent links to its entity polymorphically (no FK), so integrity
- * has to be enforced here: an event for a missing entity is NOT_FOUND.
- */
-async function assertEntityExists(
-  db: TRPCContext["db"],
-  entityType: z.infer<typeof entityTypeSchema>,
-  entityId: string
-) {
-  const where = { where: { id: entityId }, select: { id: true } } as const;
-  const found =
-    entityType === "PERSON"
-      ? await db.person.findUnique(where)
-      : entityType === "COMPANY"
-        ? await db.company.findUnique(where)
-        : await db.deal.findUnique(where);
-  if (!found) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: `${ENTITY_LABELS[entityType]} nicht gefunden.`,
-    });
-  }
-}
 
 export const activityEventRouter = createTRPCRouter({
   listForEntity: crmProcedure

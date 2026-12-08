@@ -6,16 +6,12 @@ import {
   assertSafeWebhookUrl,
   WebhookUrlError,
 } from "@/server/workflow-engine/webhookUrl";
+import { actionSchema } from "@/server/workflow-engine/actionSchema";
 
 const conditionSchema = z.object({
   field: z.string().min(1),
   operator: z.enum(["equals", "notEquals", "greaterThan", "lessThan", "contains"]),
   value: z.union([z.string(), z.number(), z.boolean()]),
-});
-
-const actionSchema = z.object({
-  type: z.string().min(1),
-  config: z.record(z.string(), z.unknown()).default({}),
 });
 
 /**
