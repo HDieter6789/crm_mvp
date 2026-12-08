@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, publicProcedure, protectedProcedure } from "../trpc";
+import { createTRPCRouter, publicProcedure } from "../trpc";
 import { verifyPassword } from "@/server/auth/password";
 import {
   SESSION_COOKIE_NAME,
@@ -10,7 +10,11 @@ import {
 } from "@/server/auth/jwt";
 
 export const authRouter = createTRPCRouter({
-  me: publicProcedure.query(({ ctx }) => ctx.session),
+  me: publicProcedure.query(({ ctx }) => {
+    if (!ctx.session) return null;
+    const { userId, email, name, role } = ctx.session;
+    return { userId, email, name, role };
+  }),
 
   login: publicProcedure
     .input(z.object({ email: z.string().email(), password: z.string().min(1) }))
@@ -38,6 +42,7 @@ export const authRouter = createTRPCRouter({
         email: user.email,
         name: user.name,
         role: user.role,
+        tokenVersion: user.tokenVersion,
       });
 
       const cookieStore = await cookies();
@@ -52,7 +57,17 @@ export const authRouter = createTRPCRouter({
       return { id: user.id, email: user.email, name: user.name, role: user.role };
     }),
 
-  logout: protectedProcedure.mutation(async () => {
+  // Bumping User.tokenVersion revokes every JWT issued to this user so far
+  // (#50) — i.e. logout ends ALL of the user's sessions (other browsers and
+  // devices included), not just this one. Public on purpose: a client with an
+  // already revoked/invalid cookie must still be able to clear it.
+  logout: publicProcedure.mutation(async ({ ctx }) => {
+    if (ctx.session) {
+      await ctx.db.user.updateMany({
+        where: { id: ctx.session.userId },
+        data: { tokenVersion: { increment: 1 } },
+      });
+    }
     const cookieStore = await cookies();
     cookieStore.delete(SESSION_COOKIE_NAME);
     return { success: true };

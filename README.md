@@ -46,6 +46,23 @@ JWT-Setup** (`src/server/auth/`):
   Prisma) und leitet bei fehlender/ungültiger Session auf `/login` um.
 - Der tRPC-Context liest die Session serverseitig erneut (`getSession()`)
   und stellt sie als `ctx.session` bereit; `protectedProcedure` erzwingt sie.
+- **Widerruf (#50):** Der JWT enthält den Claim `tv` = `User.tokenVersion`.
+  `getSession()` (`src/server/auth/verify.ts`) lädt pro Request genau
+  `id, role, tokenVersion` des Users und lehnt den Token ab, wenn der User
+  gelöscht ist oder `tv` abweicht (tRPC → 401, Dashboard-Seiten → `/login`).
+  Die Rolle kommt dabei aus der DB, nicht aus dem Token. Kein Cache über
+  Requests hinweg. `middleware.ts` prüft weiterhin nur die Signatur (keine
+  DB auf der Edge) und ist damit nur eine Vorprüfung.
+- **Logout beendet alle Sessions des Users:** `auth.logout` erhöht
+  `tokenVersion` und löscht das Cookie. Dadurch werden *alle* bisher
+  ausgestellten Tokens dieses Users ungültig, auch in anderen Browsern und
+  auf anderen Geräten. Wer künftig Passwortwechsel oder Rollenänderung
+  einbaut, muss dort `tokenVersion` ebenfalls erhöhen.
+
+**Changelog – Breaking (#50):** Tokens ohne `tv`-Claim (vor diesem Release
+ausgestellt) werden abgelehnt. Nach dem Deploy (Migration
+`20261208091228_user_token_version`, fügt `User.tokenVersion INT NOT NULL
+DEFAULT 0` hinzu) müssen sich alle Nutzer einmal neu einloggen.
 
 **Warum nicht NextAuth/Auth.js:** Das Projekt ist auf das sehr aktuelle
 Next.js 16 / React 19 gepinnt. Eine handgeschriebene, vollständig

@@ -106,11 +106,12 @@ test.describe("session lifecycle", () => {
     test.skip(!secret, "AUTH_SECRET weder in process.env noch in .env verfügbar – Token kann nicht signiert werden");
     const key = new TextEncoder().encode(secret!);
 
-    // Take the claim structure from a real session (userId/email/name/role).
+    // Take the claim structure from a real session (userId/email/name/role
+    // and tv = User.tokenVersion, without which a token is rejected, #50).
     await loginViaUi(page);
     const realToken = (await sessionCookie(page.context()))!.value;
-    const { userId, email: claimEmail, name, role } = decodeJwt(realToken);
-    const claims = { userId, email: claimEmail, name, role };
+    const { userId, email: claimEmail, name, role, tv } = decodeJwt(realToken);
+    const claims = { userId, email: claimEmail, name, role, tv };
 
     const now = Math.floor(Date.now() / 1000);
     const sign = (iat: number, exp: number) =>
@@ -136,10 +137,8 @@ test.describe("session lifecycle", () => {
   });
 
   test("old cookie value is rejected after logout", async ({ page, request }) => {
-    // bekannt, siehe Issue #17 (JWT-Widerruf): stateless JWT, logout only
-    // deletes the cookie client-side; the token stays valid until exp.
-    test.fail(true, "bekannt, siehe Issue #17 (JWT-Widerruf)");
-
+    // #50 (JWT-Widerruf): logout bumps User.tokenVersion, so the old token's
+    // `tv` claim no longer matches and the server rejects it.
     await loginViaUi(page);
     const oldToken = (await sessionCookie(page.context()))!.value;
 
