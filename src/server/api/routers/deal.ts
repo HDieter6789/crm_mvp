@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import {
   assertValid,
   buildEntityStateWithCustomFields,
@@ -62,7 +62,7 @@ async function runDealValidation(
 }
 
 export const dealRouter = createTRPCRouter({
-  list: protectedProcedure.query(({ ctx }) =>
+  list: crmProcedure.query(({ ctx }) =>
     ctx.db.deal.findMany({
       include: { company: true, person: true },
       orderBy: { createdAt: "desc" },
@@ -70,7 +70,7 @@ export const dealRouter = createTRPCRouter({
   ),
 
   /** Deals grouped by stage, shaped for the kanban board. */
-  kanbanBoard: protectedProcedure.query(async ({ ctx }) => {
+  kanbanBoard: crmProcedure.query(async ({ ctx }) => {
     const deals = await ctx.db.deal.findMany({
       include: { company: true, person: true },
       orderBy: { updatedAt: "desc" },
@@ -89,14 +89,14 @@ export const dealRouter = createTRPCRouter({
     }));
   }),
 
-  getById: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
+  getById: crmProcedure.input(z.string()).query(({ ctx, input }) =>
     ctx.db.deal.findUniqueOrThrow({
       where: { id: input },
       include: { company: true, person: true },
     })
   ),
 
-  create: protectedProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
+  create: crmProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
     const { customFields, ...core } = input;
     await runDealValidation(ctx.db, core, customFields);
 
@@ -120,7 +120,7 @@ export const dealRouter = createTRPCRouter({
    *  3. If the new stage is CLOSED_WON, triggers the ERP dual-write log
    *     (src/server/erp/exportDeal.ts).
    */
-  update: protectedProcedure
+  update: crmProcedure
     .input(dealInput.partial().extend({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const { customFields, ...core } = input;

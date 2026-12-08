@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
 
@@ -27,7 +27,7 @@ async function runValidation(
 }
 
 export const personRouter = createTRPCRouter({
-  list: protectedProcedure
+  list: crmProcedure
     .input(z.object({ search: z.string().optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.person.findMany({
@@ -46,7 +46,7 @@ export const personRouter = createTRPCRouter({
       })
     ),
 
-  getById: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const person = await ctx.db.person.findUniqueOrThrow({
       where: { id: input },
       include: { company: true },
@@ -70,7 +70,7 @@ export const personRouter = createTRPCRouter({
    * src/components/contacts/ActivityTimeline.tsx) since the dataset per
    * contact is small.
    */
-  getTimeline: protectedProcedure.input(z.string()).query(async ({ ctx, input }) => {
+  getTimeline: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const [events, calls, tasks] = await Promise.all([
       ctx.db.activityEvent.findMany({
         where: { entityType: "PERSON", entityId: input },
@@ -127,7 +127,7 @@ export const personRouter = createTRPCRouter({
     return timeline;
   }),
 
-  create: protectedProcedure.input(personInput).mutation(async ({ ctx, input }) => {
+  create: crmProcedure.input(personInput).mutation(async ({ ctx, input }) => {
     await runValidation(ctx.db, { ...input });
     return ctx.db.person.create({
       data: {
@@ -141,7 +141,7 @@ export const personRouter = createTRPCRouter({
     });
   }),
 
-  update: protectedProcedure
+  update: crmProcedure
     .input(personInput.partial().extend({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const existing = await ctx.db.person.findUniqueOrThrow({

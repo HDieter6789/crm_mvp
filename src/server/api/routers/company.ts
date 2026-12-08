@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, crmProcedure } from "../trpc";
 import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
 
@@ -12,7 +12,7 @@ const companyInput = z.object({
 });
 
 export const companyRouter = createTRPCRouter({
-  list: protectedProcedure
+  list: crmProcedure
     .input(z.object({ search: z.string().optional() }).optional())
     .query(({ ctx, input }) =>
       ctx.db.company.findMany({
@@ -24,14 +24,14 @@ export const companyRouter = createTRPCRouter({
       })
     ),
 
-  getById: protectedProcedure.input(z.string()).query(({ ctx, input }) =>
+  getById: crmProcedure.input(z.string()).query(({ ctx, input }) =>
     ctx.db.company.findUniqueOrThrow({
       where: { id: input },
       include: { people: true, deals: true },
     })
   ),
 
-  create: protectedProcedure.input(companyInput).mutation(async ({ ctx, input }) => {
+  create: crmProcedure.input(companyInput).mutation(async ({ ctx, input }) => {
     try {
       await assertValid(ctx.db, "COMPANY", { ...input });
     } catch (err) {
@@ -43,7 +43,7 @@ export const companyRouter = createTRPCRouter({
     return ctx.db.company.create({ data: input });
   }),
 
-  update: protectedProcedure
+  update: crmProcedure
     .input(companyInput.partial().extend({ id: z.string() }))
     .mutation(({ ctx, input }) => {
       const { id, ...data } = input;

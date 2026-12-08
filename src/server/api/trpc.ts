@@ -3,6 +3,7 @@ import superjson from "superjson";
 import { ZodError } from "zod";
 import { db } from "@/server/db";
 import { getSession } from "@/server/auth/session";
+import { mapPrismaError } from "./prismaErrors";
 
 /**
  * Per-request context: the Prisma client plus the (possibly null) logged-in
@@ -48,6 +49,22 @@ export const protectedProcedure = t.procedure.use(({ ctx, next }) => {
       session: ctx.session,
     },
   });
+});
+
+/**
+ * Like `protectedProcedure`, but maps Prisma client errors to tRPC codes
+ * (P2002 → CONFLICT, P2025 → NOT_FOUND, see ./prismaErrors.ts) instead of
+ * letting them surface as HTTP 500. Every other error passes through
+ * unchanged. Used by the person/company/deal routers; other routers can
+ * switch over once their tests expect the mapped codes.
+ */
+export const crmProcedure = protectedProcedure.use(async ({ next }) => {
+  const result = await next();
+  if (!result.ok) {
+    const mapped = mapPrismaError(result.error.cause);
+    if (mapped) throw mapped;
+  }
+  return result;
 });
 
 /** Like `protectedProcedure`, but additionally requires role ADMIN. */

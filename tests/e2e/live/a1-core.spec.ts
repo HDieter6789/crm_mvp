@@ -364,19 +364,44 @@ test("Person: E-Mail leeren per update", async () => {
   }
 });
 
-test("Person: doppelte E-Mail wird sauber abgelehnt (4xx statt 500)", async () => {
-  // BUG: Person.email is @unique, but person.create does not handle the
-  // Prisma P2002 error — a duplicate e-mail yields HTTP 500
-  // INTERNAL_SERVER_ERROR (and the raw Prisma message in the UI toast)
-  // instead of a 409 CONFLICT / 400 with a readable message.
-  test.fail();
+test("Person: doppelte E-Mail wird sauber abgelehnt (409 CONFLICT statt 500)", async () => {
+  // Regression #10: Person.email is @unique; Prisma P2002 must map to
+  // CONFLICT with a readable message — for create and update.
   const res = await trpcMutation("person.create", {
     firstName: `${PREFIX}-Dup`,
     lastName: "Person",
     email: person.email,
   });
-  expect(res.status).toBeGreaterThanOrEqual(400);
-  expect(res.status).toBeLessThan(500);
+  expect(res.status).toBe(409);
+  expect(res.error?.data?.code).toBe("CONFLICT");
+  expect(res.error?.message).toBe("E-Mail existiert bereits.");
+
+  // update: a second QA person trying to take over the same address.
+  const other = await trpcMutation("person.create", {
+    firstName: `${PREFIX}-Zweit`,
+    lastName: "Person",
+    email: `qa+${rand()}@example.com`,
+  });
+  expect(other.status).toBe(200);
+  const otherId = (other.data as { id: string }).id;
+  created.personIds.add(otherId);
+  const upd = await trpcMutation("person.update", { id: otherId, email: person.email });
+  expect(upd.status).toBe(409);
+  expect(upd.error?.data?.code).toBe("CONFLICT");
+  expect(upd.error?.message).toBe("E-Mail existiert bereits.");
+
+  // UI: the create dialog shows the readable message, not the Prisma text.
+  await page.goto("/contacts");
+  await page.getByRole("button", { name: "Neuer Kontakt" }).click();
+  const dialog = page.getByRole("dialog");
+  const inputs = dialog.getByRole("textbox");
+  await inputs.nth(0).fill(`${PREFIX}-DupUI`);
+  await inputs.nth(1).fill("Person");
+  await inputs.nth(2).fill(person.email);
+  await dialog.getByRole("button", { name: "Erstellen" }).click();
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "E-Mail existiert bereits." })).toBeVisible();
+  await expect(page.getByText(/Unique constraint|prisma/i)).toHaveCount(0);
+  await page.keyboard.press("Escape");
 });
 
 test("Person: unbekannte ID → 404 statt 500", async () => {
