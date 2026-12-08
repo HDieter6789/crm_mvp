@@ -231,6 +231,14 @@ async function testSendWebhookActionFiresARealHttpRequest() {
   const port = typeof address === "object" && address ? address.port : 0;
   const url = `http://127.0.0.1:${port}/webhook`;
 
+  // The SSRF guard (#22) blocks loopback targets unless allowlisted. Allow
+  // exactly this script's random port, in-process only (never via .env), and
+  // restore the previous value afterwards.
+  const savedAllowedHosts = process.env.WEBHOOK_ALLOWED_HOSTS;
+  process.env.WEBHOOK_ALLOWED_HOSTS = [savedAllowedHosts, `127.0.0.1:${port}`]
+    .filter(Boolean)
+    .join(",");
+
   const workflowRow = {
     id: "wf-2",
     name: "Webhook-Test",
@@ -242,13 +250,18 @@ async function testSendWebhookActionFiresARealHttpRequest() {
   };
   const { db } = createMockDb([workflowRow]);
 
-  const result = await runWorkflowsForEvent(db as never, {
-    entity: "DEAL",
-    event: "STATUS_CHANGED",
-    after: { id: "deal-789", stage: "CLOSED_WON", amount: 99999 },
-  });
-
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  let result: Awaited<ReturnType<typeof runWorkflowsForEvent>>;
+  try {
+    result = await runWorkflowsForEvent(db as never, {
+      entity: "DEAL",
+      event: "STATUS_CHANGED",
+      after: { id: "deal-789", stage: "CLOSED_WON", amount: 99999 },
+    });
+  } finally {
+    if (savedAllowedHosts === undefined) delete process.env.WEBHOOK_ALLOWED_HOSTS;
+    else process.env.WEBHOOK_ALLOWED_HOSTS = savedAllowedHosts;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 
   assert("workflow with no conditions always matches", result.matchedWorkflows === 1);
   assert("sendWebhook action executed", result.executedActions === 1);
