@@ -346,22 +346,35 @@ test("Person: Zuordnung zur QA-Firma + bearbeiten (tRPC) → Detailseite nach Re
   await expect(row).toContainText(person.editedLastName);
 });
 
-test("Person: E-Mail leeren per update", async () => {
-  // BUG: person.update maps `email: input.email || undefined`, so an empty
-  // string is turned into "no change" — an e-mail address can never be
-  // removed from a contact once set.
-  test.fail();
-  const res = await trpcMutation("person.update", { id: person.id, email: "" });
-  expect(res.status).toBe(200);
-  const row = await db.person.findUnique({ where: { id: person.id } });
+test("Person: optionale Felder leeren per update (\"\" und null → null, undefined → unverändert)", async () => {
+  // Regression #12: person.update mapped `email: input.email || undefined`,
+  // so an empty string meant "no change" and an e-mail could never be removed.
+  const before = await db.person.findUnique({ where: { id: person.id } });
   try {
+    const res = await trpcMutation("person.update", { id: person.id, email: "" });
+    expect(res.status).toBe(200);
+    let row = await db.person.findUnique({ where: { id: person.id } });
     expect(row!.email).toBeNull();
+    // Fields not sent stay untouched.
+    expect(row!.jobTitle).toBe(before!.jobTitle);
+    expect(row!.companyId).toBe(before!.companyId);
+
+    const res2 = await trpcMutation("person.update", { id: person.id, phone: null, jobTitle: "" });
+    expect(res2.status).toBe(200);
+    row = await db.person.findUnique({ where: { id: person.id } });
+    expect(row!.phone).toBeNull();
+    expect(row!.jobTitle).toBeNull();
   } finally {
-    // Keep test data consistent for later steps regardless of the outcome.
-    if (row && row.email === null) {
-      await trpcMutation("person.update", { id: person.id, email: person.email });
-    }
+    // Restore for later steps regardless of the outcome.
+    await trpcMutation("person.update", {
+      id: person.id,
+      email: person.email,
+      phone: before!.phone,
+      jobTitle: before!.jobTitle,
+    });
   }
+  const restored = await db.person.findUnique({ where: { id: person.id } });
+  expect(restored!.email).toBe(person.email);
 });
 
 test("Person: doppelte E-Mail wird sauber abgelehnt (409 CONFLICT statt 500)", async () => {
@@ -585,6 +598,38 @@ test("Deal: bearbeiten (tRPC) + CLOSED_LOST über UI → kein ERP-Export", async
   const row = page.getByRole("row").filter({ hasText: dealZero.renamed });
   await expect(row).toContainText("Verloren");
   await expect(row).toContainText(/0,00\s€/);
+});
+
+test("Teil-Update: \"\"/null leeren, nicht gesendete Felder (inkl. Stage) bleiben unverändert", async () => {
+  // Regression #12: undefined = unchanged, "" / null = clear. deal.update
+  // without `stage` used to reset the deal to LEAD (zod default inside
+  // .partial()), and "" for a foreign key / text column was not cleared.
+  const before = await db.deal.findUnique({ where: { id: dealWin.id } });
+  expect(before?.stage).toBe("CLOSED_WON");
+  expect(before?.companyId).toBe(company.id);
+
+  const res = await trpcMutation("deal.update", { id: dealWin.id, companyId: "" });
+  expect(res.status, res.error?.message ?? "").toBe(200);
+  let deal = await db.deal.findUnique({ where: { id: dealWin.id } });
+  expect(deal?.companyId).toBeNull();
+  expect(deal?.personId).toBe(person.id);
+  expect(deal?.stage).toBe("CLOSED_WON");
+  expect(deal?.closedAt?.toISOString()).toBe(before?.closedAt?.toISOString());
+
+  const res2 = await trpcMutation("deal.update", { id: dealWin.id, companyId: company.id, personId: null });
+  expect(res2.status).toBe(200);
+  deal = await db.deal.findUnique({ where: { id: dealWin.id } });
+  expect(deal?.companyId).toBe(company.id);
+  expect(deal?.personId).toBeNull();
+  expect(deal?.stage).toBe("CLOSED_WON");
+  expect(await db.erpExportLog.count({ where: { dealId: dealWin.id } })).toBe(1);
+
+  const res3 = await trpcMutation("company.update", { id: company.id, industry: "", website: null });
+  expect(res3.status).toBe(200);
+  const c = await db.company.findUnique({ where: { id: company.id } });
+  expect(c?.industry).toBeNull();
+  expect(c?.website).toBeNull();
+  expect(c?.name).toBe(company.renamed);
 });
 
 test("Deal > 50.000 €: Stage-Wechsel über UI (decisionMaker bereits gespeichert)", async () => {

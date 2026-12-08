@@ -2,15 +2,30 @@ import { z } from "zod";
 import { createTRPCRouter, crmProcedure } from "../trpc";
 import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
+import { clearable, definedOnly } from "../clearable";
 
 const personInput = z.object({
   firstName: z.string().min(1),
   lastName: z.string().min(1),
-  email: z.string().email().optional().or(z.literal("")),
-  phone: z.string().optional(),
-  jobTitle: z.string().optional(),
-  companyId: z.string().optional(),
+  // Optional columns: undefined = unchanged, "" / null = clear (see clearable).
+  email: z.string().email().or(z.literal("")).nullish(),
+  phone: z.string().nullish(),
+  jobTitle: z.string().nullish(),
+  companyId: z.string().nullish(),
 });
+
+type PersonInput = Partial<z.infer<typeof personInput>>;
+
+function toPersonData(input: PersonInput) {
+  return {
+    firstName: input.firstName,
+    lastName: input.lastName,
+    email: clearable(input.email),
+    phone: clearable(input.phone),
+    jobTitle: clearable(input.jobTitle),
+    companyId: clearable(input.companyId),
+  };
+}
 
 async function runValidation(
   db: Parameters<typeof assertValid>[0],
@@ -131,16 +146,10 @@ export const personRouter = createTRPCRouter({
   }),
 
   create: crmProcedure.input(personInput).mutation(async ({ ctx, input }) => {
-    await runValidation(ctx.db, { ...input });
+    const data = toPersonData(input);
+    await runValidation(ctx.db, definedOnly(data));
     return ctx.db.person.create({
-      data: {
-        firstName: input.firstName,
-        lastName: input.lastName,
-        email: input.email || undefined,
-        phone: input.phone,
-        jobTitle: input.jobTitle,
-        companyId: input.companyId,
-      },
+      data: { ...data, firstName: input.firstName, lastName: input.lastName },
     });
   }),
 
@@ -150,19 +159,9 @@ export const personRouter = createTRPCRouter({
       const existing = await ctx.db.person.findUniqueOrThrow({
         where: { id: input.id },
       });
-      const merged = { ...existing, ...input };
-      await runValidation(ctx.db, merged);
+      const data = toPersonData(input);
+      await runValidation(ctx.db, { ...existing, ...definedOnly(data) });
 
-      return ctx.db.person.update({
-        where: { id: input.id },
-        data: {
-          firstName: input.firstName,
-          lastName: input.lastName,
-          email: input.email || undefined,
-          phone: input.phone,
-          jobTitle: input.jobTitle,
-          companyId: input.companyId,
-        },
-      });
+      return ctx.db.person.update({ where: { id: input.id }, data });
     }),
 });

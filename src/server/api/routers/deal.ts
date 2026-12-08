@@ -11,6 +11,7 @@ import { exportDealToErp } from "@/server/erp/exportDeal";
 import { describeError } from "@/server/describeError";
 import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
+import { clearable, definedOnly } from "../clearable";
 
 const dealStageSchema = z.enum([
   "LEAD",
@@ -25,12 +26,13 @@ const customFieldsSchema = z
   .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
   .optional();
 
-const dealInput = z.object({
+const dealFields = z.object({
   title: z.string().min(1),
   amount: z.number().nonnegative(),
-  stage: dealStageSchema.default("LEAD"),
-  companyId: z.string().optional(),
-  personId: z.string().optional(),
+  stage: dealStageSchema,
+  // Optional relations: undefined = unchanged, "" / null = clear (see clearable).
+  companyId: z.string().nullish(),
+  personId: z.string().nullish(),
   /**
    * Optional custom field values submitted alongside the core deal, keyed
    * by fieldKey, e.g. `{ decisionMaker: "Jane Doe" }`. Validated together
@@ -40,6 +42,12 @@ const dealInput = z.object({
    */
   customFields: customFieldsSchema,
 });
+
+const dealInput = dealFields.extend({ stage: dealStageSchema.default("LEAD") });
+
+// No default for `stage` here: zod 4 applies defaults even inside
+// .partial(), which would move every deal updated without `stage` to LEAD.
+const dealUpdateInput = dealFields.partial().extend({ id: z.string() });
 
 async function runDealValidation(
   db: Parameters<typeof assertValid>[0],
@@ -101,8 +109,13 @@ export const dealRouter = createTRPCRouter({
   }),
 
   create: crmProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
-    const { customFields, ...core } = input;
-    await runDealValidation(ctx.db, core, customFields);
+    const { customFields, ...rest } = input;
+    const core = {
+      ...rest,
+      companyId: clearable(rest.companyId),
+      personId: clearable(rest.personId),
+    };
+    await runDealValidation(ctx.db, definedOnly(core), customFields);
 
     const deal = await ctx.db.deal.create({ data: core });
 
@@ -125,16 +138,21 @@ export const dealRouter = createTRPCRouter({
    *     (src/server/erp/exportDeal.ts).
    */
   update: crmProcedure
-    .input(dealInput.partial().extend({ id: z.string() }))
+    .input(dealUpdateInput)
     .mutation(async ({ ctx, input }) => {
-      const { customFields, ...core } = input;
+      const { customFields, ...rest } = input;
+      const core = {
+        ...rest,
+        companyId: clearable(rest.companyId),
+        personId: clearable(rest.personId),
+      };
       const before = await ctx.db.deal.findUniqueOrThrow({
         where: { id: input.id },
       });
 
       const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "DEAL", input.id);
 
-      const merged = { ...before, ...core };
+      const merged = { ...before, ...definedOnly(core) };
       await runDealValidation(ctx.db, merged, customFields, persistedCustomFields);
 
       const after = await ctx.db.deal.update({
