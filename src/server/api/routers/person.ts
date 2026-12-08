@@ -47,10 +47,13 @@ export const personRouter = createTRPCRouter({
     ),
 
   getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
-    const person = await ctx.db.person.findUniqueOrThrow({
+    const person = await ctx.db.person.findUnique({
       where: { id: input },
       include: { company: true },
     });
+    if (!person) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Kontakt nicht gefunden." });
+    }
     const tasks = await ctx.db.task.findMany({
       where: {
         OR: [

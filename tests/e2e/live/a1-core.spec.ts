@@ -404,12 +404,16 @@ test("Person: doppelte E-Mail wird sauber abgelehnt (409 CONFLICT statt 500)", a
   await page.keyboard.press("Escape");
 });
 
-test("Person: unbekannte ID → 404 statt 500", async () => {
-  // BUG: person.getById uses findUniqueOrThrow without mapping Prisma's
-  // P2025 to TRPCError NOT_FOUND → HTTP 500 for /contacts/<unknown-id>.
-  test.fail();
-  const res = await trpcQuery("person.getById", `${PREFIX}-does-not-exist`);
-  expect(res.status).toBe(404);
+test("Unbekannte ID → 404 statt 500 (person/company/deal.getById + Detailseite)", async () => {
+  // Regression #11: getById used findUniqueOrThrow without mapping P2025.
+  for (const path of ["person.getById", "company.getById", "deal.getById"]) {
+    const res = await trpcQuery(path, `${PREFIX}-does-not-exist`);
+    expect(res.status, path).toBe(404);
+    expect(res.error?.data?.code, path).toBe("NOT_FOUND");
+  }
+  const res = await page.goto(`/contacts/${PREFIX}-does-not-exist`);
+  expect(res?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Kontakt nicht gefunden" })).toBeVisible();
 });
 
 test("Person: löschen", async () => {

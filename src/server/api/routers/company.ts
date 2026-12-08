@@ -24,12 +24,16 @@ export const companyRouter = createTRPCRouter({
       })
     ),
 
-  getById: crmProcedure.input(z.string()).query(({ ctx, input }) =>
-    ctx.db.company.findUniqueOrThrow({
+  getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
+    const company = await ctx.db.company.findUnique({
       where: { id: input },
       include: { people: true, deals: true },
-    })
-  ),
+    });
+    if (!company) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Firma nicht gefunden." });
+    }
+    return company;
+  }),
 
   create: crmProcedure.input(companyInput).mutation(async ({ ctx, input }) => {
     try {

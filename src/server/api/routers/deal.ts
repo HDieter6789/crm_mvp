@@ -89,12 +89,16 @@ export const dealRouter = createTRPCRouter({
     }));
   }),
 
-  getById: crmProcedure.input(z.string()).query(({ ctx, input }) =>
-    ctx.db.deal.findUniqueOrThrow({
+  getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
+    const deal = await ctx.db.deal.findUnique({
       where: { id: input },
       include: { company: true, person: true },
-    })
-  ),
+    });
+    if (!deal) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Deal nicht gefunden." });
+    }
+    return deal;
+  }),
 
   create: crmProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
     const { customFields, ...core } = input;
