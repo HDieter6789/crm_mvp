@@ -29,18 +29,29 @@ export interface SessionPayload {
   email: string;
   name: string;
   role: string;
+  /**
+   * User.tokenVersion at login, signed as the `tv` claim. A token whose `tv`
+   * no longer matches the database (logout bumps it) is rejected, see
+   * ./verify.ts (#50). Tokens without `tv` (issued before #50) are invalid.
+   */
+  tokenVersion: number;
 }
 
 export async function signSessionToken(
   payload: SessionPayload
 ): Promise<string> {
-  return new SignJWT({ ...payload })
+  const { tokenVersion, ...claims } = payload;
+  return new SignJWT({ ...claims, tv: tokenVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_DURATION_SECONDS}s`)
     .sign(getSecretKey());
 }
 
+/**
+ * Checks signature, expiry and claim shape only — NOT revocation. Use
+ * `getSession()` (./session.ts), which also checks `tv` against the DB.
+ */
 export async function verifySessionToken(
   token: string
 ): Promise<SessionPayload | null> {
@@ -50,13 +61,15 @@ export async function verifySessionToken(
       typeof payload.userId === "string" &&
       typeof payload.email === "string" &&
       typeof payload.name === "string" &&
-      typeof payload.role === "string"
+      typeof payload.role === "string" &&
+      Number.isInteger(payload.tv)
     ) {
       return {
         userId: payload.userId,
         email: payload.email,
         name: payload.name,
         role: payload.role,
+        tokenVersion: payload.tv as number,
       };
     }
     return null;

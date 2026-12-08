@@ -60,6 +60,8 @@ model User {
   name         String
   role         UserRole @default(SALES_REP)
   passwordHash String
+  // Bumped on logout; JWTs carry it as `tv` and are rejected once it differs (#50).
+  tokenVersion Int      @default(0)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

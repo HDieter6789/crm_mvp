@@ -1,14 +1,21 @@
+import { redirect } from "next/navigation";
+import { getSession } from "@/server/auth/session";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { TopBar } from "@/components/layout/TopBar";
 import { DialerProvider } from "@/components/dialer/DialerContext";
 import { PowerDialerBar } from "@/components/dialer/PowerDialerBar";
 
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // middleware.ts only verifies the JWT signature (Edge, no DB). The
+  // revocation check against User.tokenVersion (#50) happens here for every
+  // full page load; tRPC procedures check it again on each call.
+  if (!(await getSession())) redirect("/login");
+
   return (
     <DialerProvider>
       <div className="flex min-h-screen w-full">
