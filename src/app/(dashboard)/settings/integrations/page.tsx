@@ -19,6 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 function formatDateTime(value: string | Date | null) {
   if (!value) return "–";
@@ -40,7 +41,7 @@ export default function IntegrationsSettingsPage() {
         utils.sipgate.recentLogs.invalidate(),
       ]);
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   return (

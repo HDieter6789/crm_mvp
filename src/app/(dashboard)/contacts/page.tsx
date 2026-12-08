@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 function PersonCreateDialog() {
   const utils = trpc.useUtils();
@@ -41,7 +42,7 @@ function PersonCreateDialog() {
       setEmail("");
       await utils.person.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   return (
@@ -89,7 +90,7 @@ function CompanyCreateDialog() {
       setName("");
       await utils.company.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   return (

@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Phone } from "lucide-react";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 const OPERATORS = ["equals", "notEquals", "greaterThan", "lessThan", "contains"] as const;
 
@@ -38,7 +39,7 @@ export default function SmartViewsPage() {
       setName("");
       await utils.smartView.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   function handleCreate() {

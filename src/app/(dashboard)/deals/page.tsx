@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 const STAGES = [
   "LEAD",
@@ -76,7 +77,7 @@ function DealCreateDialog() {
       await utils.deal.kanbanBoard.invalidate();
       await utils.deal.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   return (
@@ -116,7 +117,7 @@ function StageSelect({ dealId, stage }: { dealId: string; stage: string }) {
       await utils.deal.kanbanBoard.invalidate();
       await utils.deal.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   return (

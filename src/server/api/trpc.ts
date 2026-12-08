@@ -1,9 +1,13 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { db } from "@/server/db";
 import { getSession } from "@/server/auth/session";
 import { mapPrismaError } from "./prismaErrors";
+import { germanZodErrorMap } from "@/lib/zodGerman";
+
+// German default messages for every input schema (#25).
+z.config({ customError: germanZodErrorMap });
 
 /**
  * Per-request context: the Prisma client plus the (possibly null) logged-in
@@ -21,17 +25,26 @@ export async function createTRPCContext() {
 
 export type TRPCContext = Awaited<ReturnType<typeof createTRPCContext>>;
 
+/**
+ * Input-validation errors additionally carry `data.zodError`: the flattened
+ * error plus every issue with its full path (nested fields such as
+ * `steps.0.dayOffset` are lost in `fieldErrors`). The client turns this into
+ * a readable message via `formatTrpcError` (src/lib/formatTrpcError.ts).
+ */
 const t = initTRPC.context<TRPCContext>().create({
   transformer: superjson,
   errorFormatter({ shape, error }) {
-    return {
-      ...shape,
-      data: {
-        ...shape.data,
-        zodError:
-          error.cause instanceof ZodError ? error.cause.flatten() : null,
-      },
-    };
+    const zodError =
+      error.cause instanceof ZodError
+        ? {
+            ...z.flattenError(error.cause),
+            issues: error.cause.issues.map((issue) => ({
+              path: issue.path.map((p) => (typeof p === "number" ? p : String(p))),
+              message: issue.message,
+            })),
+          }
+        : null;
+    return { ...shape, data: { ...shape.data, zodError } };
   },
 });
 

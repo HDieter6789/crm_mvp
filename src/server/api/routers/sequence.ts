@@ -14,12 +14,15 @@ export const sequenceRouter = createTRPCRouter({
   create: crmProcedure
     .input(
       z.object({
-        name: z.string().min(1),
+        name: z.string().min(1, "darf nicht leer sein"),
         steps: z.array(
           z.object({
-            dayOffset: z.number().int().min(0),
-            channel: z.enum(["EMAIL", "LINKEDIN", "SMS", "CALL"]),
-            content: z.string().min(1),
+            dayOffset: z
+              .number("muss eine Zahl sein")
+              .int("muss eine ganze Zahl sein")
+              .min(0, "muss ≥ 0 sein"),
+            channel: z.enum(["EMAIL", "LINKEDIN", "SMS", "CALL"], "muss E-Mail, LinkedIn, SMS oder Anruf sein"),
+            content: z.string().min(1, "darf nicht leer sein"),
           })
         ),
       })

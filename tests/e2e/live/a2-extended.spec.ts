@@ -404,9 +404,10 @@ test("Sequenz: negativer Tag wird abgelehnt (UI)", async () => {
   await stepRow.getByRole("spinbutton").fill("-1");
   await stepRow.getByRole("textbox").fill("x");
   await page.getByRole("button", { name: "Sequenz erstellen" }).click();
-  const toast = page.locator("[data-sonner-toast]").filter({ hasText: /too_small|>=\s*0/i }).first();
+  // Fixed in #25: readable German message instead of the raw Zod JSON.
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Schritt 1 – Tag: muss ≥ 0 sein" }).first();
   await expect(toast).toBeVisible();
-  note("ux", `Fehlermeldung bei negativem Tag ist roher Zod-JSON-Text: ${(await toast.innerText()).slice(0, 160)}`);
+  await expect(toast).not.toContainText('"code"');
   expect(await db.sequence.count({ where: { name } })).toBe(0);
 });
 
@@ -937,10 +938,8 @@ test("Custom Fields: ungültiger fieldKey → 400 mit verständlicher Meldung (t
 });
 
 test("Custom Fields: ungültiger fieldKey in der UI → lesbare Meldung statt Zod-JSON", async () => {
-  // BUG (P2/UX): the toast shows err.message verbatim, which for input
-  // validation errors is the raw JSON-serialized Zod issue array
-  // ('[{"origin":"string","code":"invalid_format",…}]').
-  test.fail();
+  // Fixed in #25: the toast used to show err.message verbatim, i.e. the raw
+  // JSON-serialized Zod issue array ('[{"origin":"string",…}]').
   await page.goto("/settings/data-model");
   await page.getByPlaceholder("z. B. decisionMaker").fill("1-ungültig");
   await page.getByPlaceholder("z. B. Entscheider").fill(`${PREFIX} ungültig`);
@@ -948,6 +947,8 @@ test("Custom Fields: ungültiger fieldKey in der UI → lesbare Meldung statt Zo
   const toast = page.locator("[data-sonner-toast]").filter({ hasText: "fieldKey muss" }).first();
   await expect(toast).toBeVisible();
   await expect(toast).not.toContainText('"code"');
+  await expect(toast).toContainText("fieldKey muss mit einem Buchstaben beginnen und darf nur Buchstaben, Zahlen und _ enthalten.");
+  await expect(toast).not.toContainText("[");
 });
 
 test("Custom Fields: doppelter fieldKey → 409/400 statt 500", async () => {

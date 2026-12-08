@@ -29,12 +29,12 @@ export const customFieldRouter = createTRPCRouter({
       z.object({
         fieldKey: z
           .string()
-          .min(1)
+          .min(1, "fieldKey darf nicht leer sein.")
           .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/, {
             message:
               "fieldKey muss mit einem Buchstaben beginnen und darf nur Buchstaben, Zahlen und _ enthalten.",
           }),
-        label: z.string().min(1),
+        label: z.string().min(1, "darf nicht leer sein"),
         type: fieldTypeSchema,
         appliesToEntity: entityTypeSchema,
         formulaExpression: z.string().optional(),

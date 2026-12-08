@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { formatTrpcError } from "@/lib/formatTrpcError";
 
 const ENTITIES = ["COMPANY", "PERSON", "DEAL"] as const;
 const OPERATORS = ["equals", "notEquals", "greaterThan", "lessThan", "contains"] as const;
@@ -64,12 +65,12 @@ export default function WorkflowsPage() {
       setName("");
       await utils.workflow.list.invalidate();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   const toggleActive = trpc.workflow.toggleActive.useMutation({
     onSuccess: () => utils.workflow.list.invalidate(),
-    onError: (err) => toast.error(err.message),
+    onError: (err) => toast.error(formatTrpcError(err)),
   });
 
   function handleCreate() {
