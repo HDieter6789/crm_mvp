@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { createTRPCRouter, crmProcedure } from "../trpc";
-import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
 import { clearable, definedOnly } from "../clearable";
+import { assertEntityValid, customFieldsInputSchema } from "../entityValidation";
+import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
+import {
+  resolveCustomFieldValuesByKey,
+  writeCustomFieldValues,
+} from "@/server/customFields/upsertByKey";
 
 const companyInput = z.object({
   name: z.string().min(1),
@@ -11,6 +16,8 @@ const companyInput = z.object({
   industry: z.string().nullish(),
   website: z.string().nullish(),
   phone: z.string().nullish(),
+  // Custom field values keyed by fieldKey (same mechanism as deal.ts, #29).
+  customFields: customFieldsInputSchema,
 });
 
 function toCompanyData(input: Partial<z.infer<typeof companyInput>>) {
@@ -49,20 +56,37 @@ export const companyRouter = createTRPCRouter({
 
   create: crmProcedure.input(companyInput).mutation(async ({ ctx, input }) => {
     const data = { ...toCompanyData(input), name: input.name };
-    try {
-      await assertValid(ctx.db, "COMPANY", definedOnly(data));
-    } catch (err) {
-      if (err instanceof ValidationError) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-      }
-      throw err;
-    }
-    return ctx.db.company.create({ data });
+    const customFields = await resolveCustomFieldValuesByKey(ctx.db, "COMPANY", input.customFields ?? {});
+    await assertEntityValid(ctx.db, "COMPANY", definedOnly(data), input.customFields);
+    const company = await ctx.db.company.create({ data });
+    await writeCustomFieldValues(ctx.db, "COMPANY", company.id, customFields);
+    return company;
   }),
 
+  /**
+   * Validates the merged state (stored row + persisted custom field values,
+   * overlaid with the request) — update used to skip ValidationRules
+   * entirely (#29).
+   */
   update: crmProcedure
     .input(companyInput.partial().extend({ id: z.string() }))
-    .mutation(({ ctx, input }) => {
-      return ctx.db.company.update({ where: { id: input.id }, data: toCompanyData(input) });
+    .mutation(async ({ ctx, input }) => {
+      const existing = await ctx.db.company.findUniqueOrThrow({
+        where: { id: input.id },
+      });
+      const data = toCompanyData(input);
+      const customFields = await resolveCustomFieldValuesByKey(ctx.db, "COMPANY", input.customFields ?? {});
+      const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "COMPANY", input.id);
+      await assertEntityValid(
+        ctx.db,
+        "COMPANY",
+        { ...existing, ...definedOnly(data) },
+        input.customFields,
+        persistedCustomFields
+      );
+
+      const company = await ctx.db.company.update({ where: { id: input.id }, data });
+      await writeCustomFieldValues(ctx.db, "COMPANY", company.id, customFields);
+      return company;
     }),
 });

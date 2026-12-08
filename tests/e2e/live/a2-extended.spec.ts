@@ -1110,11 +1110,10 @@ test("Validierungsregel DEAL ohne requiresField: Update über Grenzwert wird blo
 });
 
 test("Validierungsregel PERSON mit Custom Field als requiresField ist erfüllbar", async () => {
-  // BUG (P2): person.create/update validate only core columns —
-  // unlike deal.ts they neither accept `customFields` nor load persisted
-  // CustomFieldValues. A PERSON rule whose requiresField is a custom field
-  // (e.g. linkedinUrl) can never be satisfied, even when the value is set.
-  test.fail();
+  // Fixed in #29: person.create/update validated only core columns —
+  // unlike deal.ts they neither accepted `customFields` nor loaded persisted
+  // CustomFieldValues, so a PERSON rule whose requiresField is a custom field
+  // could never be satisfied. Now shared with deal.ts (and company.ts).
   const pid = await createPerson({ firstName: `${PREFIX}-VRCF`, lastName: "Regel" });
   const set = await trpcMutation("customField.upsertValue", {
     fieldDefinitionId: cfIds.TEXT,

@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { createTRPCRouter, crmProcedure } from "../trpc";
-import { assertValid, ValidationError } from "@/server/validation/engine";
 import { TRPCError } from "@trpc/server";
 import { clearable, definedOnly } from "../clearable";
+import { assertEntityValid, customFieldsInputSchema } from "../entityValidation";
+import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
+import {
+  resolveCustomFieldValuesByKey,
+  writeCustomFieldValues,
+} from "@/server/customFields/upsertByKey";
 
 const personInput = z.object({
   firstName: z.string().min(1),
@@ -12,6 +17,9 @@ const personInput = z.object({
   phone: z.string().nullish(),
   jobTitle: z.string().nullish(),
   companyId: z.string().nullish(),
+  // Custom field values keyed by fieldKey, validated together with the core
+  // columns (same mechanism as deal.ts, #29).
+  customFields: customFieldsInputSchema,
 });
 
 type PersonInput = Partial<z.infer<typeof personInput>>;
@@ -25,20 +33,6 @@ function toPersonData(input: PersonInput) {
     jobTitle: clearable(input.jobTitle),
     companyId: clearable(input.companyId),
   };
-}
-
-async function runValidation(
-  db: Parameters<typeof assertValid>[0],
-  state: Record<string, unknown>
-) {
-  try {
-    await assertValid(db, "PERSON", state);
-  } catch (err) {
-    if (err instanceof ValidationError) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-    }
-    throw err;
-  }
 }
 
 export const personRouter = createTRPCRouter({
@@ -147,12 +141,20 @@ export const personRouter = createTRPCRouter({
 
   create: crmProcedure.input(personInput).mutation(async ({ ctx, input }) => {
     const data = toPersonData(input);
-    await runValidation(ctx.db, definedOnly(data));
-    return ctx.db.person.create({
+    const customFields = await resolveCustomFieldValuesByKey(ctx.db, "PERSON", input.customFields ?? {});
+    await assertEntityValid(ctx.db, "PERSON", definedOnly(data), input.customFields);
+    const person = await ctx.db.person.create({
       data: { ...data, firstName: input.firstName, lastName: input.lastName },
     });
+    await writeCustomFieldValues(ctx.db, "PERSON", person.id, customFields);
+    return person;
   }),
 
+  /**
+   * Validates the merged state: stored row + persisted custom field values
+   * (#29 — a rule requiring a custom field could never be satisfied before),
+   * overlaid with the request.
+   */
   update: crmProcedure
     .input(personInput.partial().extend({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
@@ -160,8 +162,18 @@ export const personRouter = createTRPCRouter({
         where: { id: input.id },
       });
       const data = toPersonData(input);
-      await runValidation(ctx.db, { ...existing, ...definedOnly(data) });
+      const customFields = await resolveCustomFieldValuesByKey(ctx.db, "PERSON", input.customFields ?? {});
+      const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "PERSON", input.id);
+      await assertEntityValid(
+        ctx.db,
+        "PERSON",
+        { ...existing, ...definedOnly(data) },
+        input.customFields,
+        persistedCustomFields
+      );
 
-      return ctx.db.person.update({ where: { id: input.id }, data });
+      const person = await ctx.db.person.update({ where: { id: input.id }, data });
+      await writeCustomFieldValues(ctx.db, "PERSON", person.id, customFields);
+      return person;
     }),
 });

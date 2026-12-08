@@ -1,11 +1,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, crmProcedure } from "../trpc";
-import {
-  assertValid,
-  buildEntityStateWithCustomFields,
-  ValidationError,
-} from "@/server/validation/engine";
+import { assertEntityValid, customFieldsInputSchema } from "../entityValidation";
 import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
 import { exportDealToErp } from "@/server/erp/exportDeal";
 import { hasBeenClosedWon } from "@/server/deals/closedWon";
@@ -26,10 +22,6 @@ const dealStageSchema = z.enum([
   "CLOSED_LOST",
 ]);
 
-const customFieldsSchema = z
-  .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
-  .optional();
-
 const dealFields = z.object({
   title: z.string().min(1),
   amount: z.number().nonnegative(),
@@ -45,7 +37,7 @@ const dealFields = z.object({
    * writeCustomFieldValues after the deal is saved (values are type-checked
    * before anything is written).
    */
-  customFields: customFieldsSchema,
+  customFields: customFieldsInputSchema,
 });
 
 const dealInput = dealFields.extend({ stage: dealStageSchema.default("LEAD") });
@@ -53,26 +45,6 @@ const dealInput = dealFields.extend({ stage: dealStageSchema.default("LEAD") });
 // No default for `stage` here: zod 4 applies defaults even inside
 // .partial(), which would move every deal updated without `stage` to LEAD.
 const dealUpdateInput = dealFields.partial().extend({ id: z.string() });
-
-async function runDealValidation(
-  db: Parameters<typeof assertValid>[0],
-  state: Record<string, unknown>,
-  customFields: Record<string, unknown> | undefined,
-  persistedCustomFields?: Record<string, unknown>
-) {
-  try {
-    await assertValid(
-      db,
-      "DEAL",
-      buildEntityStateWithCustomFields(state, customFields, persistedCustomFields)
-    );
-  } catch (err) {
-    if (err instanceof ValidationError) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-    }
-    throw err;
-  }
-}
 
 export const dealRouter = createTRPCRouter({
   list: crmProcedure.query(({ ctx }) =>
@@ -121,7 +93,7 @@ export const dealRouter = createTRPCRouter({
       personId: clearable(rest.personId),
     };
     const resolvedCustomFields = await resolveCustomFieldValuesByKey(ctx.db, "DEAL", customFields ?? {});
-    await runDealValidation(ctx.db, definedOnly(core), customFields);
+    await assertEntityValid(ctx.db, "DEAL", definedOnly(core), customFields);
 
     const deal = await ctx.db.deal.create({ data: core });
     await writeCustomFieldValues(ctx.db, "DEAL", deal.id, resolvedCustomFields);
@@ -161,7 +133,7 @@ export const dealRouter = createTRPCRouter({
       const persistedCustomFields = await loadCustomFieldValuesByKey(ctx.db, "DEAL", input.id);
 
       const merged = { ...before, ...definedOnly(core) };
-      await runDealValidation(ctx.db, merged, customFields, persistedCustomFields);
+      await assertEntityValid(ctx.db, "DEAL", merged, customFields, persistedCustomFields);
 
       const after = await ctx.db.deal.update({
         where: { id: input.id },
