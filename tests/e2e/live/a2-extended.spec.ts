@@ -9,7 +9,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
-import { exportDealToErp } from "../../../src/server/erp/exportDeal";
+import { describeErpExportLog, exportDealToErp } from "../../../src/server/erp/exportDeal";
 
 // Live test area A2: sequences, smart views, workflows, data model (custom
 // fields + validation rules), lead scoring, documents/timeline and the ERP
@@ -1263,12 +1263,12 @@ test("ERP: QA-Deal über Kanban auf CLOSED_WON → ErpExportLog SENT + Payload a
   await expect(kanbanColumn("CLOSED_WON").locator('[data-slot="card"]').filter({ hasText: erpDeal.title })).toBeVisible();
 });
 
-test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehlerfälle → FAILED", async () => {
+test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL Log FAILED „nicht konfiguriert“, kein HTTP; Fehlerfälle → FAILED", async () => {
   // Pure unit check of src/server/erp/exportDeal.ts — no live DB, no server.
   const calls: { op: string; data: Record<string, unknown> }[] = [];
   const fakeDb = {
     erpExportLog: {
-      // No earlier SENT/PENDING export for this deal (idempotency check, #9).
+      // No earlier SENT/in-flight export for this deal (idempotency check, #9).
       findFirst: async () => null,
       create: async ({ data }: { data: Record<string, unknown> }) => {
         calls.push({ op: "create", data });
@@ -1305,9 +1305,14 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
     expect(calls).toEqual([
       {
         op: "create",
-        data: expect.objectContaining({ dealId: "deal-unit", webhookUrl: null, status: "PENDING" }),
+        // Fixed in #35: not PENDING ("waiting") but FAILED without send
+        // attempt → retried on the next CLOSED_WON once the URL is set.
+        data: expect.objectContaining({ dealId: "deal-unit", webhookUrl: null, status: "FAILED" }),
       },
     ]);
+    expect(
+      describeErpExportLog({ status: "FAILED", webhookUrl: null, sentAt: null, responseStatus: null })
+    ).toBe("Fehlgeschlagen: ERP_WEBHOOK_URL nicht konfiguriert");
 
     // 2) URL configured, receiver answers 500 → FAILED + responseStatus
     calls.length = 0;
@@ -1334,10 +1339,6 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
     if (savedUrl === undefined) delete process.env.ERP_WEBHOOK_URL;
     else process.env.ERP_WEBHOOK_URL = savedUrl;
   }
-  note(
-    "code-review",
-    "Ohne ERP_WEBHOOK_URL bleibt der Log dauerhaft PENDING (kein Retry-Job, kein eigener Status 'SKIPPED'); fetch ohne Timeout blockiert deal.update."
-  );
 });
 
 // ---------------------------------------------------------------------------
