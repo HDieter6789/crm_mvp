@@ -10,6 +10,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "verify:workflow-engine": "tsx scripts/verify-workflow-engine.ts",
     "verify:sipgate-sync": "tsx scripts/verify-sipgate-sync.ts",
+    "test:unit": "tsx --test tests/unit/*.test.ts",
     "test:e2e": "playwright test"
   },
   "prisma": {

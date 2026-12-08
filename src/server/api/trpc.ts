@@ -49,3 +49,14 @@ export const protectedProcedure = t.procedure.use(({ ctx, next }) => {
     },
   });
 });
+
+/** Like `protectedProcedure`, but additionally requires role ADMIN. */
+export const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
+  if (ctx.session.role !== "ADMIN") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Nur Administratoren dürfen diese Aktion ausführen.",
+    });
+  }
+  return next();
+});

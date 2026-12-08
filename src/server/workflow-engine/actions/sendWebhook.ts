@@ -1,4 +1,7 @@
 import type { ActionExecutor } from "../types";
+import { assertSafeWebhookUrl } from "../webhookUrl";
+
+const WEBHOOK_TIMEOUT_MS = 10_000;
 
 /**
  * Fires a real HTTP POST to the URL configured on the workflow action, with
@@ -29,13 +32,33 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
     return;
   }
 
+  // Re-validated at runtime (after DNS resolution), not only on create: the
+  // stored URL may predate the check or its hostname may now resolve to an
+  // internal address. A blocked target is logged and skipped, never thrown,
+  // so the triggering mutation is not failed by it.
+  try {
+    await assertSafeWebhookUrl(url);
+  } catch (err) {
+    console.warn(
+      `[workflow-engine] sendWebhook to ${url} blocked: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return;
+  }
+
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      // Redirect targets are not re-validated, so they are never followed.
+      redirect: "manual",
+      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
     });
-    if (!res.ok) {
+    if (res.status >= 300 && res.status < 400) {
+      console.warn(
+        `[workflow-engine] sendWebhook to ${url} responded with redirect ${res.status} — not followed`
+      );
+    } else if (!res.ok) {
       console.warn(
         `[workflow-engine] sendWebhook to ${url} responded with status ${res.status}`
       );

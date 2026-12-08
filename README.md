@@ -218,6 +218,12 @@ Tatsächliche Ausgabe beim Ausführen: **22 passed, 0 failed.**
   `deal.update` bei Stage-Wechsel.
 - ERP-Dual-Write-Log bei `CLOSED_WON` (echter, konfigurierbarer Webhook-POST
   mit klarer Warnung, wenn `ERP_WEBHOOK_URL` nicht gesetzt ist).
+- Workflow-Aktion `sendWebhook` mit SSRF-Schutz: Workflows anlegen/ändern nur
+  für `ADMIN`; URLs werden beim Anlegen und vor jedem Aufruf (nach
+  DNS-Auflösung) geprüft — nur http/https (in Produktion nur https), keine
+  Zugangsdaten, keine internen/privaten/link-local Ziele, keine Redirects,
+  10 s Timeout. Ausnahmen (z. B. lokaler Test-Empfänger) über
+  `WEBHOOK_ALLOWED_HOSTS` (kommasepariert, `host` oder `host:port`).
 - Split-Screen-Kontaktdetailansicht inkl. dynamischer Custom-Field-Darstellung,
   Aufgabenliste (inline erstellen/erledigen) und filterbarer Timeline.
 - Power-Dialer-Leiste inkl. echter `Call`-Erstellung per tRPC und

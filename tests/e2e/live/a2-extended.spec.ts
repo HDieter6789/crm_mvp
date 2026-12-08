@@ -805,12 +805,10 @@ test("Workflow: fehlschlagende Aktion bricht Deal-Update nicht inkonsistent ab (
 });
 
 test("Workflow: sendWebhook-URL wird validiert (keine internen Ziele / SSRF)", async () => {
-  // BUG (Security): any logged-in user (protectedProcedure, no role check)
-  // can store an arbitrary sendWebhook URL — including internal services
-  // such as the local Postgres port — and the server will POST the full
-  // record there. No allowlist / scheme / host validation.
+  // Fixed in #22: sendWebhook URLs are validated on create (scheme, no
+  // credentials, no loopback/private/link-local targets unless listed in
+  // WEBHOOK_ALLOWED_HOSTS) and again at runtime after DNS resolution.
   // Created INACTIVE with an impossible condition; it never fires.
-  test.fail();
   const res = await trpcMutation("workflow.create", {
     name: `${PREFIX} WF SSRF-Probe`,
     triggerEntity: "DEAL",
