@@ -1,6 +1,8 @@
+import type { LookupFunction } from "node:net";
+import { Agent, fetch } from "undici";
 import { describeError } from "@/server/describeError";
 import type { ActionExecutor } from "../types";
-import { assertSafeWebhookUrl } from "../webhookUrl";
+import { createPinnedLookup, resolveSafeWebhookTarget } from "../webhookUrl";
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
 
@@ -42,14 +44,32 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
   // internal address. A blocked target is logged and skipped, never thrown,
   // so the triggering mutation is not failed by it.
   let target: string;
+  let dispatcher: Agent | undefined;
   try {
-    target = (await assertSafeWebhookUrl(url)).host;
+    const resolved = await resolveSafeWebhookTarget(url);
+    target = resolved.url.host;
+    // DNS-rebinding guard (#39): connect only to the addresses validated
+    // above instead of letting the socket resolve the hostname again. The
+    // URL keeps its hostname, so Host header and TLS SNI/cert check are
+    // unchanged.
+    if (resolved.addresses) {
+      dispatcher = new Agent({
+        connect: {
+          lookup: createPinnedLookup(
+            resolved.url.hostname,
+            resolved.addresses
+          ) as unknown as LookupFunction,
+        },
+      });
+    }
   } catch (err) {
     console.warn(`[workflow-engine] ${where}: Ziel blockiert: ${describeError(err)}`);
     return;
   }
 
   try {
+    // undici's fetch (not the global one) so the pinned dispatcher is
+    // honoured regardless of how the runtime patches globalThis.fetch.
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -57,7 +77,9 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
       // Redirect targets are not re-validated, so they are never followed.
       redirect: "manual",
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+      dispatcher,
     });
+    await res.body?.cancel();
     if (res.status >= 300 && res.status < 400) {
       console.warn(
         `[workflow-engine] ${where} to ${target} responded with redirect ${res.status} — not followed`
@@ -69,5 +91,7 @@ export const sendWebhook: ActionExecutor = async (config, ctx) => {
     }
   } catch (err) {
     console.warn(`[workflow-engine] ${where} to ${target} failed: ${describeError(err)}`);
+  } finally {
+    await dispatcher?.destroy().catch(() => {});
   }
 };

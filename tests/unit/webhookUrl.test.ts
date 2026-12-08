@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   assertSafeWebhookUrl,
+  createPinnedLookup,
+  resolveSafeWebhookTarget,
   isBlockedAddress,
   parseAllowedHosts,
   WebhookUrlError,
@@ -189,5 +191,57 @@ describe("assertSafeWebhookUrl", () => {
     const env = { ...prod, WEBHOOK_ALLOWED_HOSTS: "127.0.0.1:4999" };
     await rejects("ftp://127.0.0.1:4999/", { env, lookup: noDns }, /http:\/\/ oder https:\/\//);
     await rejects("https://a:b@127.0.0.1:4999/", { env, lookup: noDns }, /Zugangsdaten/);
+  });
+});
+
+describe("resolveSafeWebhookTarget", () => {
+  it("returns the validated addresses for DNS hosts", async () => {
+    const t = await resolveSafeWebhookTarget("https://hooks.example.com/x", {
+      env: prod,
+      lookup: dns({ "hooks.example.com": ["93.184.216.34", "2606:2800:220:1::1"] }),
+    });
+    assert.deepEqual(t.addresses, [
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1::1", family: 6 },
+    ]);
+  });
+  it("does not pin IP literals or allowlisted hosts", async () => {
+    const env = { ...prod, WEBHOOK_ALLOWED_HOSTS: "127.0.0.1:4999" };
+    assert.equal((await resolveSafeWebhookTarget("https://8.8.8.8/", { env, lookup: noDns })).addresses, null);
+    assert.equal((await resolveSafeWebhookTarget("http://127.0.0.1:4999/x", { env, lookup: noDns })).addresses, null);
+  });
+});
+
+describe("createPinnedLookup", () => {
+  type Res = { err: NodeJS.ErrnoException | null; address: unknown; family?: number };
+  const call = (fn: ReturnType<typeof createPinnedLookup>, host: string, opts: object) =>
+    new Promise<Res>((resolve) => fn(host, opts, (err, address, family) => resolve({ err, address, family })));
+  const pinned = [
+    { address: "93.184.216.34", family: 4 },
+    { address: "2606:2800:220:1::1", family: 6 },
+  ];
+
+  it("answers only with the pinned addresses (all and single form)", async () => {
+    const fn = createPinnedLookup("Hooks.Example.com", pinned);
+    assert.deepEqual((await call(fn, "hooks.example.com", { all: true })).address, pinned);
+    const single = await call(fn, "hooks.example.com", {});
+    assert.equal(single.address, "93.184.216.34");
+    assert.equal(single.family, 4);
+    assert.equal((await call(fn, "hooks.example.com", { family: 6 })).address, "2606:2800:220:1::1");
+  });
+  it("re-checks every address against the blocklist", async () => {
+    const fn = createPinnedLookup("hooks.example.com", [
+      { address: "10.0.0.5", family: 4 },
+      { address: "93.184.216.34", family: 4 },
+    ]);
+    assert.deepEqual((await call(fn, "hooks.example.com", { all: true })).address, [
+      { address: "93.184.216.34", family: 4 },
+    ]);
+    const onlyPrivate = createPinnedLookup("hooks.example.com", [{ address: "169.254.169.254", family: 4 }]);
+    assert.match((await call(onlyPrivate, "hooks.example.com", { all: true })).err?.message ?? "", /keine erlaubte Adresse/);
+  });
+  it("refuses other hostnames", async () => {
+    const fn = createPinnedLookup("hooks.example.com", pinned);
+    assert.match((await call(fn, "evil.example.com", { all: true })).err?.message ?? "", /unerwarteter Host/);
   });
 });
