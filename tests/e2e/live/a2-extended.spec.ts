@@ -101,7 +101,7 @@ function track(p: Page) {
     if (msg.type() !== "error") return;
     const text = msg.text();
     // Chrome logs every non-2xx fetch as a console error. Deliberate 4xx
-    // (validation tests, the /settings 404) are asserted explicitly; 5xx are caught below.
+    // (validation tests) are asserted explicitly; 5xx are caught below.
     if (/Failed to load resource: the server responded with a status of 4\d\d/.test(text)) return;
     consoleErrors.push(`${p.url()}: ${text}`);
   });
@@ -1347,12 +1347,6 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
 for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
   const slug = path.slice(1);
   test(`Seite ${path}: < 3 s, Überschrift, Screenshots 1440/390`, async () => {
-    if (path === "/settings") {
-      // BUG (P2): there is no /settings route (only /settings/data-model and
-      // /settings/integrations) — opening /settings directly yields a 404
-      // instead of a settings index or a redirect.
-      test.fail();
-    }
     const results: Record<number, { status?: number; ms: number; overflow: number }> = {};
     for (const width of [1440, 390]) {
       const ctx = await context.browser()!.newContext({
@@ -1362,7 +1356,7 @@ for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
       });
       try {
         const p = await ctx.newPage();
-        if (path !== "/settings") track(p);
+        track(p);
         const start = Date.now();
         const res = await p.goto(path);
         await expect(p.getByRole("heading", { level: 1 }).first()).toBeVisible();
@@ -1371,7 +1365,13 @@ for (const path of ["/sequences", "/smart-views", "/workflows", "/settings"]) {
         const overflow = await p.evaluate(() => document.documentElement.scrollWidth);
         await p.screenshot({ path: `/tmp/qa-a2-${slug}-${width}.png`, fullPage: true });
         if (path === "/settings") {
-          await p.goto("/settings/data-model");
+          // Fixed in #33: /settings is an overview linking every settings page.
+          await expect(p.getByRole("heading", { name: "Einstellungen", level: 1 })).toBeVisible();
+          for (const href of ["/settings/data-model", "/settings/integrations"]) {
+            await expect(p.locator(`main a[href="${href}"]`)).toBeVisible();
+          }
+          await p.locator('main a[href="/settings/data-model"]').click();
+          await expect(p).toHaveURL(/\/settings\/data-model$/);
           await expect(p.getByRole("heading", { name: "Datenmodell", level: 1 })).toBeVisible();
           await p.waitForLoadState("networkidle");
           await p.screenshot({ path: `/tmp/qa-a2-settings-data-model-${width}.png`, fullPage: true });

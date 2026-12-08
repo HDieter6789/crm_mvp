@@ -11,6 +11,7 @@ import {
   Repeat,
   Workflow,
   Settings,
+  Phone,
   Search,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
@@ -57,7 +58,9 @@ export function CommandPalette() {
     { label: "Deals", href: "/deals", icon: KanbanSquare },
     { label: "Sequenzen", href: "/sequences", icon: Repeat },
     { label: "Workflows", href: "/workflows", icon: Workflow },
+    { label: "Einstellungen", href: "/settings", icon: Settings },
     { label: "Datenmodell-Einstellungen", href: "/settings/data-model", icon: Settings },
+    { label: "Integrationen", href: "/settings/integrations", icon: Phone },
   ];
 
   if (!open) return null;
