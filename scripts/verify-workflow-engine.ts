@@ -111,10 +111,10 @@ function createMockDb(workflowRows: unknown[]) {
 
   const db = {
     workflowDefinition: {
-      findMany: async (_args: unknown) => workflowRows,
+      findMany: async () => workflowRows,
     },
     onboardingProject: {
-      findFirst: async (_args: unknown) => null,
+      findFirst: async () => null,
       create: async (args: { data: unknown }) => {
         calls.onboardingProjectCreate.push(args.data);
         return { id: "mock-onboarding-id", ...(args.data as object) };
