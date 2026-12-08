@@ -837,9 +837,9 @@ test("Workflow: sendWebhook-URL wird validiert (keine internen Ziele / SSRF)", a
 });
 
 test("Workflow: unbekannter Aktionstyp wird beim Anlegen abgelehnt", async () => {
-  // BUG (P2): actionSchema.type is z.string() — unknown action types are
-  // accepted and later silently skipped at runtime (console.warn only).
-  test.fail();
+  // Fixed in #27: action types are restricted to the actionRegistry (unknown
+  // types used to be stored and silently skipped at runtime), and each
+  // type's config is validated.
   const res = await trpcMutation("workflow.create", {
     name: `${PREFIX} WF Unbekannt`,
     triggerEntity: "DEAL",

@@ -25,10 +25,13 @@ import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
 import { parseConditionValue } from "@/lib/conditionValue";
+import type { WorkflowActionType } from "@/server/workflow-engine/actionRegistry";
 
 const ENTITIES = ["COMPANY", "PERSON", "DEAL"] as const;
 const OPERATORS = ["equals", "notEquals", "greaterThan", "lessThan", "contains"] as const;
-const ACTION_TYPES = ["createRecord", "assignTask", "sendWebhook"] as const;
+// Type-checked against the server's actionRegistry (type-only import, nothing
+// server-side is bundled); the server rejects any other type (#27).
+const ACTION_TYPES = ["createRecord", "assignTask", "sendWebhook"] as const satisfies readonly WorkflowActionType[];
 
 interface DraftCondition {
   field: string;

@@ -1,8 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { evaluateConditions, type Condition } from "@/lib/conditions";
-import { actionRegistry } from "./actionRegistry";
+import { actionRegistry, type WorkflowActionType } from "./actionRegistry";
 import { describeError } from "@/server/describeError";
-import type { RunWorkflowsParams, WorkflowAction } from "./types";
+import type { ActionExecutor, RunWorkflowsParams, WorkflowAction } from "./types";
 
 // Re-exported so callers (and the standalone verification script) can
 // import both the pure condition logic and the DB-backed dispatcher from a
@@ -69,7 +69,9 @@ export async function runWorkflowsForEvent(
 
     for (const action of actions) {
       const type = typeof action?.type === "string" ? action.type : String(action?.type);
-      const executor = Object.hasOwn(actionRegistry, type) ? actionRegistry[type] : undefined;
+      const executor: ActionExecutor | undefined = Object.hasOwn(actionRegistry, type)
+        ? actionRegistry[type as WorkflowActionType]
+        : undefined;
       if (!executor) {
         console.warn(
           `[workflow-engine] Workflow "${workflow.name}" references unknown action type "${type}" — skipping.`
