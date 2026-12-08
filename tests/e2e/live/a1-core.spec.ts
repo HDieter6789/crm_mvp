@@ -695,17 +695,30 @@ test("Deal > 50.000 € → CLOSED_WON (tRPC): Workflow Onboarding + Task + ERP-
   await expect(card).toContainText(/99\.999\.999,99\s€/);
 });
 
-test("Deal: erneutes CLOSED_WON erzeugt keinen doppelten ERP-Export", async () => {
-  // BUG (P2): there is no idempotency — moving a won deal out of
-  // CLOSED_WON and back exports it to the ERP a second time (new
-  // ErpExportLog + second webhook POST) and, for large deals, would create
-  // a second OnboardingProject + Kickoff task.
-  test.fail();
+test("Deal: erneutes CLOSED_WON erzeugt keinen doppelten ERP-Export / kein zweites Onboarding", async () => {
+  // Regression #9: moving a won deal out of CLOSED_WON and back must not
+  // export it a second time nor re-run the "Großdeal" onboarding workflow.
   for (const stage of ["NEGOTIATION", "CLOSED_WON"] as const) {
     const res = await trpcMutation("deal.update", { id: dealWin.id, stage });
     expect(res.status).toBe(200);
   }
   expect(await db.erpExportLog.count({ where: { dealId: dealWin.id } })).toBe(1);
+
+  for (const stage of ["NEGOTIATION", "CLOSED_WON"] as const) {
+    const res = await trpcMutation("deal.update", { id: dealBig.id, stage });
+    expect(res.status, `stage ${stage}: ${res.error?.message ?? ""}`).toBe(200);
+  }
+  expect((await db.deal.findUnique({ where: { id: dealBig.id } }))?.stage).toBe("CLOSED_WON");
+  expect(await db.erpExportLog.count({ where: { dealId: dealBig.id } })).toBe(1);
+  expect(await db.onboardingProject.count({ where: { dealId: dealBig.id } })).toBe(1);
+  const tasks = await db.task.findMany({ where: { relatedEntityType: "DEAL", relatedEntityId: dealBig.id } });
+  tasks.forEach((t) => created.taskIds.add(t.id));
+  expect(tasks).toHaveLength(1);
+
+  // Give a (wrong) second POST time to arrive before counting.
+  await page.waitForTimeout(1000);
+  expect(webhookLines(dealWin.id)).toHaveLength(1);
+  expect(webhookLines(dealBig.id)).toHaveLength(1);
 });
 
 test("Deal: löschen", async () => {

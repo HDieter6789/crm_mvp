@@ -4,6 +4,8 @@ import type { Deal, PrismaClient } from "@prisma/client";
 import { runWorkflowsForEvent } from "../../src/server/workflow-engine/engine";
 import { exportDealToErp } from "../../src/server/erp/exportDeal";
 import { describeError } from "../../src/server/describeError";
+import { createRecord } from "../../src/server/workflow-engine/actions/createRecord";
+import { hasBeenClosedWon } from "../../src/server/deals/closedWon";
 
 // Run with: npm run test:unit
 // Fake Prisma clients only — these tests never touch the database or network.
@@ -23,20 +25,26 @@ function fkError() {
 }
 
 let errors: string[];
+let infos: string[];
 let savedError: typeof console.error;
 let savedWarn: typeof console.warn;
+let savedInfo: typeof console.info;
 
 beforeEach(() => {
   errors = [];
+  infos = [];
   savedError = console.error;
   savedWarn = console.warn;
+  savedInfo = console.info;
   console.error = (...args: unknown[]) => void errors.push(args.map(String).join(" "));
   console.warn = () => {};
+  console.info = (...args: unknown[]) => void infos.push(args.map(String).join(" "));
 });
 
 afterEach(() => {
   console.error = savedError;
   console.warn = savedWarn;
+  console.info = savedInfo;
 });
 
 describe("describeError", () => {
@@ -82,6 +90,7 @@ describe("runWorkflowsForEvent", () => {
         },
       },
       onboardingProject: {
+        findFirst: async () => null,
         create: async ({ data }: { data: { dealId: string } }) => {
           ran.push(data.dealId);
           return {};
@@ -157,6 +166,7 @@ describe("exportDealToErp", () => {
   it("does not throw when the log row cannot be created", async () => {
     const db = {
       erpExportLog: {
+        findFirst: async () => null,
         create: async () => {
           throw new Error("db down");
         },
@@ -172,6 +182,7 @@ describe("exportDealToErp", () => {
     const updates: Record<string, unknown>[] = [];
     const db = {
       erpExportLog: {
+        findFirst: async () => null,
         create: async () => ({ id: "log-1" }),
         update: async ({ data }: { data: Record<string, unknown> }) => {
           updates.push(data);
@@ -193,6 +204,7 @@ describe("exportDealToErp", () => {
   it("does not throw when marking the log FAILED fails too", async () => {
     const db = {
       erpExportLog: {
+        findFirst: async () => null,
         create: async () => ({ id: "log-1" }),
         update: async () => {
           throw new Error("db down");
@@ -207,5 +219,121 @@ describe("exportDealToErp", () => {
     await exportDealToErp(db, deal);
 
     assert.match(errors.at(-1) ?? "", /Could not mark ErpExportLog log-1 as FAILED/);
+  });
+
+  it("skips the export when a SENT or PENDING log already exists", async () => {
+    let where: unknown;
+    let created = 0;
+    let fetched = 0;
+    const db = {
+      erpExportLog: {
+        findFirst: async (args: { where: unknown }) => {
+          where = args.where;
+          return { id: "log-0", status: "SENT" };
+        },
+        create: async () => {
+          created += 1;
+          return { id: "log-1" };
+        },
+      },
+    } as unknown as PrismaClient;
+    process.env.ERP_WEBHOOK_URL = "http://erp.invalid/unit";
+    globalThis.fetch = (async () => {
+      fetched += 1;
+      return new Response("ok");
+    }) as typeof fetch;
+
+    await exportDealToErp(db, deal);
+
+    assert.deepEqual(where, { dealId: "deal-1", status: { in: ["SENT", "PENDING"] } });
+    assert.equal(created, 0);
+    assert.equal(fetched, 0);
+    assert.match(infos[0], /Deal deal-1 already exported \(ErpExportLog log-0, SENT\)/);
+  });
+
+  it("retries when only FAILED logs exist", async () => {
+    const updates: Record<string, unknown>[] = [];
+    let fetched = 0;
+    const db = {
+      erpExportLog: {
+        // The status filter excludes FAILED rows, so the lookup finds nothing.
+        findFirst: async () => null,
+        create: async () => ({ id: "log-2" }),
+        update: async ({ data }: { data: Record<string, unknown> }) => {
+          updates.push(data);
+          return {};
+        },
+      },
+    } as unknown as PrismaClient;
+    process.env.ERP_WEBHOOK_URL = "http://erp.invalid/unit";
+    globalThis.fetch = (async () => {
+      fetched += 1;
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+
+    await exportDealToErp(db, deal);
+
+    assert.equal(fetched, 1);
+    assert.equal(updates[0].status, "SENT");
+  });
+
+  it("does not throw and does not export when the lookup fails", async () => {
+    let created = 0;
+    const db = {
+      erpExportLog: {
+        findFirst: async () => {
+          throw new Error("db down");
+        },
+        create: async () => {
+          created += 1;
+          return { id: "log-1" };
+        },
+      },
+    } as unknown as PrismaClient;
+
+    await exportDealToErp(db, deal);
+
+    assert.equal(created, 0);
+    assert.match(errors[0], /Could not check previous exports for deal deal-1/);
+  });
+});
+
+describe("createRecord(OnboardingProject)", () => {
+  it("creates no second project for the same deal", async () => {
+    const createdFor: string[] = [];
+    let existing: { id: string } | null = null;
+    const db = {
+      onboardingProject: {
+        findFirst: async ({ where }: { where: { dealId: string } }) =>
+          where.dealId === "deal-1" ? existing : null,
+        create: async ({ data }: { data: { dealId: string } }) => {
+          createdFor.push(data.dealId);
+          existing = { id: "op-1" };
+          return existing;
+        },
+      },
+    } as unknown as PrismaClient;
+    const ctx = { db, entity: "DEAL" as const, entityId: "deal-1", after };
+
+    await createRecord({ model: "OnboardingProject" }, ctx);
+    await createRecord({ model: "OnboardingProject" }, ctx);
+
+    assert.deepEqual(createdFor, ["deal-1"]);
+    assert.match(infos[0], /OnboardingProject op-1 already exists for deal deal-1/);
+  });
+});
+
+describe("hasBeenClosedWon", () => {
+  function fakeDb(exports: number, projects: number) {
+    return {
+      erpExportLog: { count: async () => exports },
+      onboardingProject: { count: async () => projects },
+    } as unknown as PrismaClient;
+  }
+
+  it("is true once any export log (even FAILED) or onboarding project exists", async () => {
+    assert.equal(await hasBeenClosedWon(fakeDb(0, 0), "deal-1"), false);
+    assert.equal(await hasBeenClosedWon(fakeDb(1, 0), "deal-1"), true);
+    assert.equal(await hasBeenClosedWon(fakeDb(0, 1), "deal-1"), true);
   });
 });

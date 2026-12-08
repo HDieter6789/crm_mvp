@@ -1241,6 +1241,8 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
   const calls: { op: string; data: Record<string, unknown> }[] = [];
   const fakeDb = {
     erpExportLog: {
+      // No earlier SENT/PENDING export for this deal (idempotency check, #9).
+      findFirst: async () => null,
       create: async ({ data }: { data: Record<string, unknown> }) => {
         calls.push({ op: "create", data });
         return { id: "log-1" };
@@ -1307,7 +1309,7 @@ test("ERP (Unit, Fake-DB): ohne ERP_WEBHOOK_URL nur Log PENDING, kein HTTP; Fehl
   }
   note(
     "code-review",
-    "Ohne ERP_WEBHOOK_URL bleibt der Log dauerhaft PENDING (kein Retry-Job, kein eigener Status 'SKIPPED'); fetch ohne Timeout blockiert deal.update; kein Idempotenzschutz bei erneutem CLOSED_WON (siehe A1)."
+    "Ohne ERP_WEBHOOK_URL bleibt der Log dauerhaft PENDING (kein Retry-Job, kein eigener Status 'SKIPPED'); fetch ohne Timeout blockiert deal.update."
   );
 });
 

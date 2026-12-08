@@ -25,12 +25,35 @@ export function buildErpPayload(deal: Deal) {
  * Never throws: the export is a side effect of the deal update, so failures
  * are recorded on the ErpExportLog row (status FAILED) and logged, but never
  * propagate to the caller.
+ *
+ * Idempotent per deal: if an ErpExportLog that is SENT or still PENDING
+ * (logged without ERP_WEBHOOK_URL, or in flight) exists, nothing is logged
+ * or sent again — e.g. when a won deal is moved out of CLOSED_WON and back.
+ * Only FAILED exports are retried.
  */
 export async function exportDealToErp(
   db: PrismaClient,
   deal: Deal
 ): Promise<void> {
   const webhookUrl = process.env.ERP_WEBHOOK_URL?.trim();
+
+  try {
+    const previous = await db.erpExportLog.findFirst({
+      where: { dealId: deal.id, status: { in: ["SENT", "PENDING"] } },
+      select: { id: true, status: true },
+    });
+    if (previous) {
+      console.info(
+        `[erp-export] Deal ${deal.id} already exported (ErpExportLog ${previous.id}, ${previous.status}) — skipped.`
+      );
+      return;
+    }
+  } catch (err) {
+    console.error(
+      `[erp-export] Could not check previous exports for deal ${deal.id} — export skipped: ${describeError(err)}`
+    );
+    return;
+  }
 
   let log: { id: string };
   let payload: ReturnType<typeof buildErpPayload>;

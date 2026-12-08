@@ -8,6 +8,7 @@ import {
 } from "@/server/validation/engine";
 import { runWorkflowsForEvent } from "@/server/workflow-engine/engine";
 import { exportDealToErp } from "@/server/erp/exportDeal";
+import { hasBeenClosedWon } from "@/server/deals/closedWon";
 import { describeError } from "@/server/describeError";
 import { upsertCustomFieldValuesByKey } from "@/server/customFields/upsertByKey";
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
@@ -136,6 +137,10 @@ export const dealRouter = createTRPCRouter({
    *     WorkflowDefinitions can react (see src/server/workflow-engine).
    *  3. If the new stage is CLOSED_WON, triggers the ERP dual-write log
    *     (src/server/erp/exportDeal.ts).
+   * A deal that was won before and re-enters CLOSED_WON (won → NEGOTIATION
+   * → won) is not a new win: step 2 is skipped so the win workflows
+   * (onboarding project, kickoff task, webhook) don't run twice, and step 3
+   * only retries a FAILED export.
    */
   update: crmProcedure
     .input(dealUpdateInput)
@@ -181,15 +186,30 @@ export const dealRouter = createTRPCRouter({
       // functions log their own errors and never throw (ERP failures land in
       // ErpExportLog as FAILED); the try/catch here only guards that contract.
       if (core.stage && core.stage !== before.stage) {
-        try {
-          await runWorkflowsForEvent(ctx.db, {
-            entity: "DEAL",
-            event: "STATUS_CHANGED",
-            before: before as unknown as Record<string, unknown>,
-            after: after as unknown as Record<string, unknown> & { id: string },
-          });
-        } catch (err) {
-          console.error(`[deal.update] Workflows for deal ${after.id} failed: ${describeError(err)}`);
+        let wonBefore = false;
+        if (after.stage === "CLOSED_WON") {
+          try {
+            wonBefore = await hasBeenClosedWon(ctx.db, after.id);
+          } catch (err) {
+            console.error(`[deal.update] Win check for deal ${after.id} failed: ${describeError(err)}`);
+          }
+        }
+
+        if (wonBefore) {
+          console.info(
+            `[deal.update] Deal ${after.id} re-entered CLOSED_WON — workflows skipped (already won before).`
+          );
+        } else {
+          try {
+            await runWorkflowsForEvent(ctx.db, {
+              entity: "DEAL",
+              event: "STATUS_CHANGED",
+              before: before as unknown as Record<string, unknown>,
+              after: after as unknown as Record<string, unknown> & { id: string },
+            });
+          } catch (err) {
+            console.error(`[deal.update] Workflows for deal ${after.id} failed: ${describeError(err)}`);
+          }
         }
 
         if (after.stage === "CLOSED_WON") {
