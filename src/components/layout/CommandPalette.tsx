@@ -15,6 +15,7 @@ import {
   Search,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
+import { usePermissions } from "@/components/auth/PermissionsProvider";
 
 /**
  * A real, working Cmd+K / Ctrl+K command palette built on `cmdk`:
@@ -27,6 +28,7 @@ export function CommandPalette() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const { canManageConfig } = usePermissions();
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -59,8 +61,14 @@ export function CommandPalette() {
     { label: "Sequenzen", href: "/sequences", icon: Repeat },
     { label: "Workflows", href: "/workflows", icon: Workflow },
     { label: "Einstellungen", href: "/settings", icon: Settings },
-    { label: "Datenmodell-Einstellungen", href: "/settings/data-model", icon: Settings },
-    { label: "Integrationen", href: "/settings/integrations", icon: Phone },
+    // Config areas only for roles that may configure (#57); non-admins
+    // still reach the read-only pages via "Einstellungen".
+    ...(canManageConfig
+      ? [
+          { label: "Datenmodell-Einstellungen", href: "/settings/data-model", icon: Settings },
+          { label: "Integrationen", href: "/settings/integrations", icon: Phone },
+        ]
+      : []),
   ];
 
   if (!open) return null;

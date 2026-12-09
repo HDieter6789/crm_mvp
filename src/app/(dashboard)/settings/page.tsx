@@ -1,5 +1,9 @@
 import Link from "next/link";
 import { ChevronRight, Phone, Settings } from "lucide-react";
+import { getSession } from "@/server/auth/session";
+import { canManageConfig } from "@/lib/permissions";
+import { Badge } from "@/components/ui/badge";
+import { ReadOnlyNotice } from "@/components/auth/PermissionsProvider";
 import {
   Card,
   CardDescription,
@@ -9,7 +13,7 @@ import {
 
 // An overview instead of a redirect: there are two equal settings areas, and
 // redirecting to either one would hide the other (and new areas only need a
-// new entry here).
+// new entry here). Non-admins (#57) see both areas as read-only views.
 const sections = [
   {
     href: "/settings/data-model",
@@ -25,7 +29,10 @@ const sections = [
   },
 ];
 
-export default function SettingsPage() {
+export default async function SettingsPage() {
+  // The dashboard layout already redirected anonymous requests to /login.
+  const readOnly = !canManageConfig((await getSession())?.role);
+
   return (
     <div className="space-y-6">
       <div>
@@ -34,6 +41,13 @@ export default function SettingsPage() {
           Übersicht aller Einstellungsbereiche.
         </p>
       </div>
+
+      {readOnly && (
+        <ReadOnlyNotice>
+          Einstellungen können nur Administratoren ändern. Du kannst die
+          Bereiche ansehen, aber nichts anlegen oder synchronisieren.
+        </ReadOnlyNotice>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         {sections.map((section) => {
@@ -49,6 +63,7 @@ export default function SettingsPage() {
                   <CardTitle className="flex items-center gap-2">
                     <Icon className="size-4 text-muted-foreground" />
                     {section.title}
+                    {readOnly && <Badge variant="outline">Nur Ansicht</Badge>}
                     <ChevronRight className="ml-auto size-4 text-muted-foreground" />
                   </CardTitle>
                   <CardDescription>{section.description}</CardDescription>

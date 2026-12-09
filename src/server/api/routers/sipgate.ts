@@ -1,16 +1,17 @@
 import { z } from "zod";
-import { createTRPCRouter, crmProcedure } from "../trpc";
+import { configProcedure, createTRPCRouter, crmProcedure } from "../trpc";
 import { syncSipgateHistory } from "@/server/integrations/sipgate/sync";
 import { SipgateConfigError } from "@/server/integrations/sipgate/client";
 import { TRPCError } from "@trpc/server";
 
 /**
  * Manual trigger only (no BullMQ/cron worker wired up yet, see README
- * "Noch nicht umgesetzt") — a signed-in user clicks "Jetzt synchronisieren"
- * on the integrations settings page, which calls `sync`.
+ * "Noch nicht umgesetzt") — an admin clicks "Jetzt synchronisieren" on the
+ * integrations settings page, which calls `sync` (configProcedure, #57).
+ * The read endpoints stay open to every role (read-only page).
  */
 export const sipgateRouter = createTRPCRouter({
-  sync: crmProcedure.mutation(async ({ ctx }) => {
+  sync: configProcedure.mutation(async ({ ctx }) => {
     try {
       return await syncSipgateHistory(ctx.db);
     } catch (err) {

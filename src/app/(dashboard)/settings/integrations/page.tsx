@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
+import { ReadOnlyNotice, usePermissions } from "@/components/auth/PermissionsProvider";
 
 function formatDateTime(value: string | Date | null) {
   if (!value) return "–";
@@ -28,6 +29,7 @@ function formatDateTime(value: string | Date | null) {
 
 export default function IntegrationsSettingsPage() {
   const utils = trpc.useUtils();
+  const { canManageConfig } = usePermissions();
   const stats = trpc.sipgate.stats.useQuery();
   const logs = trpc.sipgate.recentLogs.useQuery();
 
@@ -91,9 +93,15 @@ export default function IntegrationsSettingsPage() {
             </div>
           </div>
 
-          <Button onClick={() => sync.mutate()} disabled={sync.isPending}>
-            {sync.isPending ? "Synchronisiere…" : "Jetzt synchronisieren"}
-          </Button>
+          {canManageConfig ? (
+            <Button onClick={() => sync.mutate()} disabled={sync.isPending}>
+              {sync.isPending ? "Synchronisiere…" : "Jetzt synchronisieren"}
+            </Button>
+          ) : (
+            <ReadOnlyNotice>
+              Nur Administratoren können die Synchronisation starten.
+            </ReadOnlyNotice>
+          )}
 
           <div>
             <h3 className="mb-2 text-sm font-medium">Zuletzt synchronisierte Anrufe</h3>
