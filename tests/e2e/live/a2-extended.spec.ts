@@ -28,6 +28,9 @@ const PREFIX = `QA-A2-${TS}`;
 const CF_PREFIX = `qaA2_${TS}`;
 const rand = () => Math.random().toString(36).slice(2, 10);
 
+// Local webhook catcher (scripts/webhook-catcher.mjs, loopback-only, logs to
+// WEBHOOK_LOG): start with `npm run qa:catcher -- --ttl 3600 &` before the run,
+// stop with `npm run qa:catcher:stop` afterwards.
 const WEBHOOK_LOG = "/tmp/webhook-catcher.log";
 const WF_WEBHOOK_URL = "http://127.0.0.1:4999/qa-wf";
 
