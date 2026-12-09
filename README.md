@@ -242,6 +242,11 @@ Tatsächliche Ausgabe beim Ausführen: **22 passed, 0 failed.**
   Zugangsdaten, keine internen/privaten/link-local Ziele, keine Redirects,
   10 s Timeout. Ausnahmen (z. B. lokaler Test-Empfänger) über
   `WEBHOOK_ALLOWED_HOSTS` (kommasepariert, `host` oder `host:port`).
+  Für die Live-E2E-Tests gibt es dafür den lokalen Webhook-Catcher
+  `scripts/webhook-catcher.mjs` (lauscht nur auf Loopback, Standard
+  `127.0.0.1:4999`, protokolliert nach `/tmp/webhook-catcher.log`, beendet
+  sich nach `--ttl` Sekunden selbst): Start mit
+  `npm run qa:catcher -- --ttl 3600 &`, Stop mit `npm run qa:catcher:stop`.
 - Split-Screen-Kontaktdetailansicht inkl. dynamischer Custom-Field-Darstellung,
   Aufgabenliste (inline erstellen/erledigen) und filterbarer Timeline.
 - Power-Dialer-Leiste inkl. echter `Call`-Erstellung per tRPC und

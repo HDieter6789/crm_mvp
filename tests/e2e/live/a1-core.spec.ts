@@ -18,6 +18,9 @@ const TS = Date.now();
 const PREFIX = `QA-A1-${TS}`;
 const rand = () => Math.random().toString(36).slice(2, 10);
 
+// Local webhook catcher (scripts/webhook-catcher.mjs, loopback-only, logs to
+// WEBHOOK_LOG): start with `npm run qa:catcher -- --ttl 3600 &` before the run,
+// stop with `npm run qa:catcher:stop` afterwards.
 const WEBHOOK_LOG = "/tmp/webhook-catcher.log";
 
 const STAGE_LABELS = {
