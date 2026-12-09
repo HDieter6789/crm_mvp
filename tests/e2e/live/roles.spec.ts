@@ -10,7 +10,8 @@ import { hashPassword } from "../../../src/server/auth/password";
 // strictly by the IDs/prefix of this run, never anything else.
 //
 // Workflows created here are inactive, have no sendWebhook action and only
-// match records titled with this run's prefix. sipgate.sync is never called.
+// match records titled with this run's prefix. sipgate.sync is only called by
+// non-admins and must be rejected (403) before it reaches sipgate (#57).
 
 const TS = Date.now();
 const PREFIX = `QA-ROLES-${TS}`;
@@ -208,6 +209,101 @@ for (const role of ["SALES_REP", "SALES_MANAGER"] as const) {
       }
     });
 
+    test("Konfigurations-Mutationen → 403, kein Datensatz (#57)", async ({ browser, baseURL }) => {
+      const user = users[role]!;
+      const slug = role === "SALES_REP" ? "rep" : "mgr";
+      const cfLabel = `${PREFIX} CF Matrix ${role}`;
+      const ruleDescription = `${PREFIX} Regel Matrix ${role}`;
+      const context = await loginContext(browser, baseURL, user.email, user.password);
+      try {
+        const cf = await trpcMutation(context.request, "customField.createDefinition", {
+          fieldKey: `${CF_PREFIX}_matrix_${slug}`,
+          label: cfLabel,
+          type: "TEXT",
+          appliesToEntity: "DEAL",
+        });
+        if (cf.status === 200) created.customFieldIds.add((cf.data as { id: string }).id);
+        expectForbidden(cf, "customField.createDefinition");
+        expect(await db.customFieldDefinition.count({ where: { label: cfLabel } })).toBe(0);
+
+        const rule = await trpcMutation(context.request, "validationRule.create", {
+          entityType: "DEAL",
+          description: ruleDescription,
+          ruleExpression: [{ field: "title", operator: "equals", value: `${PREFIX}-never` }],
+          errorMessage: "QA: Regel aus roles.spec.ts",
+        });
+        if (rule.status === 200) created.validationRuleIds.add((rule.data as { id: string }).id);
+        expectForbidden(rule, "validationRule.create");
+        expect(await db.validationRule.count({ where: { description: ruleDescription } })).toBe(0);
+
+        // Rejected by the role gate before any sipgate request is made.
+        expectForbidden(await trpcMutation(context.request, "sipgate.sync", undefined), "sipgate.sync");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("customField.upsertValue bleibt erlaubt (kein 403)", async ({ browser, baseURL }) => {
+      const user = users[role]!;
+      const context = await loginContext(browser, baseURL, user.email, user.password);
+      try {
+        // Unknown definition → NOT_FOUND behind the role gate; nothing is written.
+        const res = await trpcMutation(context.request, "customField.upsertValue", {
+          fieldDefinitionId: `${PREFIX}-missing`,
+          entityType: "PERSON",
+          entityId: `${PREFIX}-missing`,
+          value: "x",
+        });
+        expect(res.status, res.error?.message).toBe(404);
+        expect(res.error?.data?.code).toBe("NOT_FOUND");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("UI: Konfiguration ausgeblendet bzw. nur lesend (#57)", async ({ browser, baseURL }) => {
+      const user = users[role]!;
+      const context = await loginContext(browser, baseURL, user.email, user.password);
+      try {
+        const page = await context.newPage();
+        await page.goto("/dashboard");
+        const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
+        await expect(nav.getByRole("link", { name: "Kontakte" })).toBeVisible();
+        await expect(nav.getByRole("link", { name: "Workflows" })).toBeVisible();
+        await expect(nav.getByRole("link", { name: "Datenmodell" })).toHaveCount(0);
+        await expect(nav.getByRole("link", { name: "Integrationen" })).toHaveCount(0);
+
+        await page.goto("/settings");
+        await expect(page.getByRole("note")).toContainText("nur Administratoren");
+        await expect(page.locator("main").getByText("Nur Ansicht")).toHaveCount(2);
+        for (const href of ["/settings/data-model", "/settings/integrations"]) {
+          await expect(page.locator(`main a[href="${href}"]`)).toBeVisible();
+        }
+
+        // Direct access: read-only page with a notice, no create/sync controls.
+        await page.goto("/settings/data-model");
+        await expect(page.getByRole("heading", { name: "Datenmodell" })).toBeVisible();
+        await expect(page.getByRole("note")).toContainText("Nur Administratoren");
+        await expect(page.getByText("Bestehende Felder")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Feld erstellen" })).toHaveCount(0);
+
+        await page.goto("/settings/integrations");
+        await expect(page.getByRole("heading", { name: "Integrationen" })).toBeVisible();
+        await expect(page.getByRole("note")).toContainText("Nur Administratoren");
+        await expect(page.getByRole("button", { name: "Jetzt synchronisieren" })).toHaveCount(0);
+
+        await page.goto("/workflows");
+        await expect(page.getByRole("heading", { name: "Workflows" })).toBeVisible();
+        await expect(page.getByRole("note")).toContainText("Nur Administratoren");
+        await expect(page.getByRole("button", { name: "Workflow erstellen" })).toHaveCount(0);
+        // beforeAll created at least one workflow (the toggle target).
+        const toggle = page.getByRole("switch", { name: `Workflow „${PREFIX} WF Toggle-Ziel“ aktiv` });
+        await expect(toggle).toBeDisabled();
+      } finally {
+        await context.close();
+      }
+    });
+
     test("lesende CRM-Prozeduren → 200", async ({ browser, baseURL }) => {
       const user = users[role]!;
       const context = await loginContext(browser, baseURL, user.email, user.password);
@@ -220,6 +316,8 @@ for (const role of ["SALES_REP", "SALES_MANAGER"] as const) {
           ["workflow.list"],
           ["customField.listDefinitions", {}],
           ["validationRule.list"],
+          ["sipgate.stats"],
+          ["sipgate.recentLogs"],
         ];
         for (const [path, input] of reads) {
           const res = await trpcQuery(context.request, path, input);
@@ -233,13 +331,11 @@ for (const role of ["SALES_REP", "SALES_MANAGER"] as const) {
 }
 
 // ---------------------------------------------------------------------------
-// known gaps (Issue #57): data-model mutations are not admin-only yet
+// configuration mutations are ADMIN-only (Issue #57, configProcedure)
 // ---------------------------------------------------------------------------
 
 test.describe("SALES_REP: Datenmodell-Mutationen (Issue #57)", () => {
   test("customField.createDefinition → 403", async ({ browser, baseURL }) => {
-    // Issue #57: createDefinition is a crmProcedure, not adminProcedure.
-    test.fail(true, "Issue #57");
     const user = users.SALES_REP!;
     const context = await loginContext(browser, baseURL, user.email, user.password);
     let id: string | undefined;
@@ -263,8 +359,6 @@ test.describe("SALES_REP: Datenmodell-Mutationen (Issue #57)", () => {
   });
 
   test("validationRule.create → 403", async ({ browser, baseURL }) => {
-    // Issue #57: validationRule.create is a crmProcedure, not adminProcedure.
-    test.fail(true, "Issue #57");
     const user = users.SALES_REP!;
     const context = await loginContext(browser, baseURL, user.email, user.password);
     let id: string | undefined;
@@ -293,6 +387,42 @@ test.describe("SALES_REP: Datenmodell-Mutationen (Issue #57)", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("ADMIN", () => {
+  test("customField.createDefinition + validationRule.create → 200", async ({ browser, baseURL }) => {
+    test.skip(!adminEmail || !adminPassword, "QA_TEST_USER_EMAIL / QA_TEST_USER_PASSWORD not set");
+    const context = await loginContext(browser, baseURL, adminEmail!, adminPassword!);
+    const ids: { cf?: string; rule?: string } = {};
+    try {
+      const cf = await trpcMutation(context.request, "customField.createDefinition", {
+        fieldKey: `${CF_PREFIX}_admin`,
+        label: `${PREFIX} CF Admin`,
+        type: "TEXT",
+        appliesToEntity: "DEAL",
+      });
+      if (cf.status === 200) {
+        ids.cf = (cf.data as { id: string }).id;
+        created.customFieldIds.add(ids.cf);
+      }
+      expect(cf.status, cf.error?.message).toBe(200);
+
+      const rule = await trpcMutation(context.request, "validationRule.create", {
+        entityType: "DEAL",
+        description: `${PREFIX} Regel Admin`,
+        ruleExpression: [{ field: "title", operator: "equals", value: `${PREFIX}-never` }],
+        errorMessage: "QA: Regel aus roles.spec.ts",
+      });
+      if (rule.status === 200) {
+        ids.rule = (rule.data as { id: string }).id;
+        created.validationRuleIds.add(ids.rule);
+      }
+      expect(rule.status, rule.error?.message).toBe(200);
+    } finally {
+      // Global config — remove right away.
+      if (ids.cf) await db.customFieldDefinition.deleteMany({ where: { id: ids.cf } });
+      if (ids.rule) await db.validationRule.deleteMany({ where: { id: ids.rule } });
+      await context.close();
+    }
+  });
+
   test("workflow.create → kein 403", async ({ browser, baseURL }) => {
     test.skip(!adminEmail || !adminPassword, "QA_TEST_USER_EMAIL / QA_TEST_USER_PASSWORD not set");
     const context = await loginContext(browser, baseURL, adminEmail!, adminPassword!);

@@ -25,6 +25,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
 import { parseConditionValue } from "@/lib/conditionValue";
+import { ReadOnlyNotice, usePermissions } from "@/components/auth/PermissionsProvider";
 import type { WorkflowActionType } from "@/server/workflow-engine/actionRegistry";
 
 const ENTITIES = ["COMPANY", "PERSON", "DEAL"] as const;
@@ -51,6 +52,7 @@ interface DraftAction {
  */
 export default function WorkflowsPage() {
   const utils = trpc.useUtils();
+  const { canManageConfig } = usePermissions();
   const workflows = trpc.workflow.list.useQuery();
 
   const [name, setName] = useState("");
@@ -114,176 +116,183 @@ export default function WorkflowsPage() {
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Neuer Workflow</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label>Name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Trigger-Entität</Label>
-              <Select
-                value={triggerEntity}
-                onValueChange={(v) => setTriggerEntity(v as typeof triggerEntity)}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ENTITIES.map((e) => (
-                    <SelectItem key={e} value={e}>
-                      {e}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Trigger-Event</Label>
-              <Input value={triggerEvent} onChange={(e) => setTriggerEvent(e.target.value)} />
-            </div>
-          </div>
+      {canManageConfig ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Neuer Workflow</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label>Name</Label>
+                  <Input value={name} onChange={(e) => setName(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Trigger-Entität</Label>
+                  <Select
+                    value={triggerEntity}
+                    onValueChange={(v) => setTriggerEntity(v as typeof triggerEntity)}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ENTITIES.map((e) => (
+                        <SelectItem key={e} value={e}>
+                          {e}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Trigger-Event</Label>
+                  <Input value={triggerEvent} onChange={(e) => setTriggerEvent(e.target.value)} />
+                </div>
+              </div>
 
-          <div className="space-y-2">
-            <Label>Bedingungen (alle müssen zutreffen)</Label>
-            {conditions.map((c, i) => (
-              <div
-                key={i}
-                className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 lg:grid-cols-[1fr_160px_1fr_auto] lg:border-0 lg:p-0"
-              >
-                <Input
-                  placeholder="Feld (z. B. stage)"
-                  value={c.field}
-                  onChange={(e) =>
-                    setConditions((cs) =>
-                      cs.map((x, idx) => (idx === i ? { ...x, field: e.target.value } : x))
-                    )
-                  }
-                />
-                <Select
-                  value={c.operator}
-                  onValueChange={(v) =>
-                    setConditions((cs) =>
-                      cs.map((x, idx) =>
-                        idx === i ? { ...x, operator: v as (typeof OPERATORS)[number] } : x
-                      )
-                    )
-                  }
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {OPERATORS.map((op) => (
-                      <SelectItem key={op} value={op}>
-                        {op}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  placeholder="Wert"
-                  value={c.value}
-                  onChange={(e) =>
-                    setConditions((cs) =>
-                      cs.map((x, idx) => (idx === i ? { ...x, value: e.target.value } : x))
-                    )
-                  }
-                />
+              <div className="space-y-2">
+                <Label>Bedingungen (alle müssen zutreffen)</Label>
+                {conditions.map((c, i) => (
+                  <div
+                    key={i}
+                    className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 lg:grid-cols-[1fr_160px_1fr_auto] lg:border-0 lg:p-0"
+                  >
+                    <Input
+                      placeholder="Feld (z. B. stage)"
+                      value={c.field}
+                      onChange={(e) =>
+                        setConditions((cs) =>
+                          cs.map((x, idx) => (idx === i ? { ...x, field: e.target.value } : x))
+                        )
+                      }
+                    />
+                    <Select
+                      value={c.operator}
+                      onValueChange={(v) =>
+                        setConditions((cs) =>
+                          cs.map((x, idx) =>
+                            idx === i ? { ...x, operator: v as (typeof OPERATORS)[number] } : x
+                          )
+                        )
+                      }
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {OPERATORS.map((op) => (
+                          <SelectItem key={op} value={op}>
+                            {op}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      placeholder="Wert"
+                      value={c.value}
+                      onChange={(e) =>
+                        setConditions((cs) =>
+                          cs.map((x, idx) => (idx === i ? { ...x, value: e.target.value } : x))
+                        )
+                      }
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Bedingung entfernen"
+                      className="justify-self-end"
+                      onClick={() => setConditions((cs) => cs.filter((_, idx) => idx !== i))}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                ))}
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Bedingung entfernen"
-                  className="justify-self-end"
-                  onClick={() => setConditions((cs) => cs.filter((_, idx) => idx !== i))}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setConditions((cs) => [...cs, { field: "", operator: "equals", value: "" }])
+                  }
                 >
-                  <Trash2 className="size-4" />
+                  <Plus className="size-4" />
+                  Bedingung hinzufügen
                 </Button>
               </div>
-            ))}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setConditions((cs) => [...cs, { field: "", operator: "equals", value: "" }])
-              }
-            >
-              <Plus className="size-4" />
-              Bedingung hinzufügen
-            </Button>
-          </div>
 
-          <div className="space-y-2">
-            <Label>Aktionen (werden in Reihenfolge ausgeführt)</Label>
-            {actions.map((a, i) => (
-              <div
-                key={i}
-                className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 sm:grid-cols-[180px_1fr_auto] sm:border-0 sm:p-0"
-              >
-                <Select
-                  value={a.type}
-                  onValueChange={(v) =>
-                    setActions((as_) =>
-                      as_.map((x, idx) =>
-                        idx === i ? { ...x, type: v as (typeof ACTION_TYPES)[number] } : x
-                      )
-                    )
-                  }
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACTION_TYPES.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {t}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  placeholder='Config als JSON, z. B. {"title":"..."}'
-                  value={a.configText}
-                  onChange={(e) =>
-                    setActions((as_) =>
-                      as_.map((x, idx) => (idx === i ? { ...x, configText: e.target.value } : x))
-                    )
-                  }
-                />
+              <div className="space-y-2">
+                <Label>Aktionen (werden in Reihenfolge ausgeführt)</Label>
+                {actions.map((a, i) => (
+                  <div
+                    key={i}
+                    className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 sm:grid-cols-[180px_1fr_auto] sm:border-0 sm:p-0"
+                  >
+                    <Select
+                      value={a.type}
+                      onValueChange={(v) =>
+                        setActions((as_) =>
+                          as_.map((x, idx) =>
+                            idx === i ? { ...x, type: v as (typeof ACTION_TYPES)[number] } : x
+                          )
+                        )
+                      }
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ACTION_TYPES.map((t) => (
+                          <SelectItem key={t} value={t}>
+                            {t}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      placeholder='Config als JSON, z. B. {"title":"..."}'
+                      value={a.configText}
+                      onChange={(e) =>
+                        setActions((as_) =>
+                          as_.map((x, idx) => (idx === i ? { ...x, configText: e.target.value } : x))
+                        )
+                      }
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Aktion entfernen"
+                      className="justify-self-end"
+                      onClick={() => setActions((as_) => as_.filter((_, idx) => idx !== i))}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                ))}
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Aktion entfernen"
-                  className="justify-self-end"
-                  onClick={() => setActions((as_) => as_.filter((_, idx) => idx !== i))}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setActions((as_) => [...as_, { type: "assignTask", configText: "{}" }])
+                  }
                 >
-                  <Trash2 className="size-4" />
+                  <Plus className="size-4" />
+                  Aktion hinzufügen
                 </Button>
               </div>
-            ))}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setActions((as_) => [...as_, { type: "assignTask", configText: "{}" }])
-              }
-            >
-              <Plus className="size-4" />
-              Aktion hinzufügen
-            </Button>
-          </div>
 
-          <Button disabled={!name || create.isPending} onClick={handleCreate}>
-            Workflow erstellen
-          </Button>
-        </CardContent>
-      </Card>
+              <Button disabled={!name || create.isPending} onClick={handleCreate}>
+                Workflow erstellen
+              </Button>
+            </CardContent>
+          </Card>
+      ) : (
+        <ReadOnlyNotice>
+          Nur Administratoren können Workflows anlegen oder aktivieren. Die
+          bestehenden Workflows siehst du unten.
+        </ReadOnlyNotice>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {(workflows.data ?? []).map((wf) => (
@@ -293,6 +302,8 @@ export default function WorkflowsPage() {
                 <CardTitle className="text-base">{wf.name}</CardTitle>
                 <Switch
                   checked={wf.isActive}
+                  disabled={!canManageConfig}
+                  aria-label={`Workflow „${wf.name}“ aktiv`}
                   onCheckedChange={(checked) =>
                     toggleActive.mutate({ id: wf.id, isActive: checked })
                   }

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { adminProcedure, createTRPCRouter, crmProcedure } from "../trpc";
+import { configProcedure, createTRPCRouter, crmProcedure } from "../trpc";
 import {
   assertSafeWebhookUrl,
   WebhookUrlError,
@@ -50,10 +50,10 @@ export const workflowRouter = createTRPCRouter({
    * drag-and-drop builder — that is explicitly out of scope for this step
    * (see README "Noch nicht umgesetzt").
    *
-   * Workflow mutations are ADMIN-only: actions run with server privileges
-   * (e.g. outbound webhooks).
+   * Workflow mutations are configuration (configProcedure, ADMIN-only, #57):
+   * actions run with server privileges (e.g. outbound webhooks).
    */
-  create: adminProcedure
+  create: configProcedure
     .input(
       z.object({
         name: z.string().min(1),
@@ -79,7 +79,7 @@ export const workflowRouter = createTRPCRouter({
       });
     }),
 
-  toggleActive: adminProcedure
+  toggleActive: configProcedure
     .input(z.object({ id: z.string(), isActive: z.boolean() }))
     .mutation(({ ctx, input }) =>
       ctx.db.workflowDefinition.update({

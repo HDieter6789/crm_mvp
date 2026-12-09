@@ -6,6 +6,7 @@ import { getSession } from "@/server/auth/session";
 import { mapPrismaError } from "./prismaErrors";
 import { CustomFieldValueError } from "@/server/customFields/values";
 import { germanZodErrorMap } from "@/lib/zodGerman";
+import { canManageConfig, CONFIG_FORBIDDEN_MESSAGE } from "@/lib/permissions";
 
 // German default messages for every input schema (#25).
 z.config({ customError: germanZodErrorMap });
@@ -94,6 +95,18 @@ export const adminProcedure = crmProcedure.use(({ ctx, next }) => {
       code: "FORBIDDEN",
       message: "Nur Administratoren dürfen diese Aktion ausführen.",
     });
+  }
+  return next();
+});
+
+/**
+ * Configuration mutations (data model, validation rules, workflows,
+ * integrations, #57). Which roles may configure is defined in one place:
+ * `CONFIG_ROLES` in src/lib/permissions.ts (currently ADMIN only).
+ */
+export const configProcedure = crmProcedure.use(({ ctx, next }) => {
+  if (!canManageConfig(ctx.session.role)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: CONFIG_FORBIDDEN_MESSAGE });
   }
   return next();
 });

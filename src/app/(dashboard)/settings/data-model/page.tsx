@@ -30,12 +30,14 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
+import { ReadOnlyNotice, usePermissions } from "@/components/auth/PermissionsProvider";
 
 const ENTITIES = ["COMPANY", "PERSON", "DEAL"] as const;
 const FIELD_TYPES = ["TEXT", "NUMBER", "DATE", "BOOLEAN", "RELATION", "FORMULA"] as const;
 
 export default function DataModelSettingsPage() {
   const utils = trpc.useUtils();
+  const { canManageConfig } = usePermissions();
   const definitions = trpc.customField.listDefinitions.useQuery();
 
   const [fieldKey, setFieldKey] = useState("");
@@ -66,74 +68,81 @@ export default function DataModelSettingsPage() {
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Neues Feld</CardTitle>
-          <CardDescription>
-            Erscheint danach automatisch in der jeweiligen Detailansicht (z. B.
-            im linken Bereich der Kontakt-Detailseite für PERSON-Felder).
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1.5">
-            <Label>Feldschlüssel (fieldKey)</Label>
-            <Input
-              value={fieldKey}
-              onChange={(e) => setFieldKey(e.target.value)}
-              placeholder="z. B. decisionMaker"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Label</Label>
-            <Input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="z. B. Entscheider"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Typ</Label>
-            <Select value={type} onValueChange={(v) => setType(v as typeof type)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {FIELD_TYPES.map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Gilt für</Label>
-            <Select
-              value={appliesToEntity}
-              onValueChange={(v) => setAppliesToEntity(v as typeof appliesToEntity)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ENTITIES.map((e) => (
-                  <SelectItem key={e} value={e}>
-                    {e}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="sm:col-span-2 lg:col-span-4">
-            <Button
-              disabled={!fieldKey || !label || create.isPending}
-              onClick={() => create.mutate({ fieldKey, label, type, appliesToEntity })}
-            >
-              Feld erstellen
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      {canManageConfig ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Neues Feld</CardTitle>
+              <CardDescription>
+                Erscheint danach automatisch in der jeweiligen Detailansicht (z. B.
+                im linken Bereich der Kontakt-Detailseite für PERSON-Felder).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1.5">
+                <Label>Feldschlüssel (fieldKey)</Label>
+                <Input
+                  value={fieldKey}
+                  onChange={(e) => setFieldKey(e.target.value)}
+                  placeholder="z. B. decisionMaker"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Label</Label>
+                <Input
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder="z. B. Entscheider"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Typ</Label>
+                <Select value={type} onValueChange={(v) => setType(v as typeof type)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FIELD_TYPES.map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Gilt für</Label>
+                <Select
+                  value={appliesToEntity}
+                  onValueChange={(v) => setAppliesToEntity(v as typeof appliesToEntity)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ENTITIES.map((e) => (
+                      <SelectItem key={e} value={e}>
+                        {e}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-4">
+                <Button
+                  disabled={!fieldKey || !label || create.isPending}
+                  onClick={() => create.mutate({ fieldKey, label, type, appliesToEntity })}
+                >
+                  Feld erstellen
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+      ) : (
+        <ReadOnlyNotice>
+          Nur Administratoren können Felder anlegen oder ändern. Die
+          bestehenden Felder siehst du unten.
+        </ReadOnlyNotice>
+      )}
 
       <Card>
         <CardHeader>

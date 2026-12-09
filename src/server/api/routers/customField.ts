@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { createTRPCRouter, crmProcedure } from "../trpc";
+import { configProcedure, createTRPCRouter, crmProcedure } from "../trpc";
 import { assertEntityExists, ENTITY_LABELS } from "../entityExists";
 import { toCustomFieldColumns } from "@/server/customFields/values";
 
@@ -27,7 +27,7 @@ export const customFieldRouter = createTRPCRouter({
       })
     ),
 
-  createDefinition: crmProcedure
+  createDefinition: configProcedure
     .input(
       z.object({
         fieldKey: z
