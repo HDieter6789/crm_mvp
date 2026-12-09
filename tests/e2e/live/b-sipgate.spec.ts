@@ -33,18 +33,18 @@ import { sipgateRouter } from "../../../src/server/api/routers/sipgate";
 // Format comparison with the official API (swagger
 // https://api.sipgate.com/v2/swagger.json, HistoryEntryResponse, and
 // sipgate-io/sipgateio-node lib/history/history.types.ts):
-//  - `type` is an UPPER-CASE enum CALL | VOICEMAIL | SMS | FAX. The client
-//    types it as lower-case "call" | "voicemail" | … and sync.ts compares
-//    `entry.type !== "call"`, so every real call would be counted as
-//    skippedNonCall and never synced (see "i)" tests below).
+//  - `type` is an UPPER-CASE enum CALL | VOICEMAIL | SMS | FAX. Until #60
+//    sync.ts compared `entry.type !== "call"`, so every real call was
+//    counted as skippedNonCall; it now compares case-insensitively (see
+//    "i)" tests below).
 //  - `direction` is INCOMING | OUTGOING | MISSED_INCOMING | MISSED_OUTGOING,
-//    not "incoming" | "outgoing". The missed state lives in `direction`; the
-//    code ignores it and guesses from `status`/`duration`.
+//    not "incoming" | "outgoing". Since #60 a MISSED_* direction marks the
+//    call as missed and decides incoming vs outgoing.
 //  - `status` is NOPICKUP | BUSY | PICKUP | FORWARD (swagger); the node lib
 //    additionally has `callStatus` (SUCCESS, FAILURE, REJECTED, REJECTED_DND,
 //    VOICEMAIL_NO_MESSAGE, BUSY_ON_BUSY, BUSY, MISSED). "MISSED"/"NOANSWER"
-//    as `status` values (assumed by wasMissed) are not documented; NOPICKUP
-//    and BUSY fall through to the duration heuristic.
+//    as `status` values are not documented but still honoured as legacy;
+//    NOPICKUP/BUSY count as missed since #60.
 //  - `duration` is not part of the swagger schema, only of the node lib
 //    (CALL + VOICEMAIL, unit undocumented). `incoming`, `source`, `target`,
 //    `id`, `created` (ISO date-time) match.
@@ -681,7 +681,6 @@ test.describe("i) Formatabgleich mit der offiziellen sipgate-API", () => {
     // Bug #60 (B-7) (P0): official enums are upper-case. sync.ts checks
     // `entry.type !== "call"` → every real call is skippedNonCall; the
     // feature can never sync anything from a real account.
-    test.fail(true, "Bug #60 (B-7): type 'CALL' (offiziell) wird als Nicht-Anruf übersprungen");
     const official = (over: Record<string, unknown>) =>
       entry({
         type: "CALL",
@@ -708,6 +707,32 @@ test.describe("i) Formatabgleich mit der offiziellen sipgate-API", () => {
     expect(logs).toHaveLength(2);
     expect(logs.find((l) => l.sipgateId === answered.id)?.direction).toBe("INCOMING");
     expect(logs.find((l) => l.sipgateId === missedCall.id)?.direction).toBe("MISSED");
+  });
+
+  test("offizielles Format: MISSED_OUTGOING / BUSY / OUTGOING, VOICEMAIL übersprungen", async () => {
+    const official = (over: Record<string, unknown>) => entry({ type: "CALL", ...over } as Record<string, unknown>);
+    // outgoing: counterpart is `target`; `incoming` deliberately contradicts `direction`
+    const missedOut = official({
+      direction: "MISSED_OUTGOING", status: "NOPICKUP", incoming: true, duration: 0,
+      source: "+4930999990000", target: persons.mobile.source,
+    });
+    const busy = official({ direction: "INCOMING", status: "BUSY", duration: 0 });
+    const outgoing = official({
+      direction: "OUTGOING", status: "PICKUP", incoming: false, duration: 12,
+      source: "+4930999990000", target: persons.mobile.source,
+    });
+    const voicemail = entry({ type: "VOICEMAIL", direction: "INCOMING", status: undefined, duration: 5 });
+    const res = await syncWith([missedOut, busy, outgoing, voicemail]);
+    expect(res).toMatchObject({ fetched: 4, skippedNonCall: 1, matchedToPerson: 3 });
+    const logs = await logsFor([missedOut.id, busy.id, outgoing.id]);
+    const byId = (id: string) => logs.find((l) => l.sipgateId === id);
+    expect(byId(missedOut.id)?.direction).toBe("MISSED");
+    expect(byId(missedOut.id)?.personId).toBe(persons.mobile.id);
+    expect(byId(busy.id)?.direction).toBe("MISSED");
+    expect(byId(outgoing.id)?.direction).toBe("OUTGOING");
+    const missedOutCall = await db.call.findUnique({ where: { id: byId(missedOut.id)!.mirroredCallId! } });
+    expect(missedOutCall?.direction).toBe("OUTBOUND");
+    expect(await logsFor([voicemail.id])).toHaveLength(0);
   });
 
   test("Paginierung: limit/offset werden respektiert", async () => {
