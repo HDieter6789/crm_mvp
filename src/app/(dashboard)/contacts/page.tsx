@@ -22,16 +22,34 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
 
+const NO_COMPANY = "__none__";
+
 function PersonCreateDialog() {
   const utils = trpc.useUtils();
+  const companies = trpc.company.list.useQuery();
   const [open, setOpen] = useState(false);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [jobTitle, setJobTitle] = useState("");
+  const [companyId, setCompanyId] = useState(NO_COMPANY);
+
+  const companyItems = [
+    { value: NO_COMPANY, label: "Keine Firma" },
+    ...(companies.data ?? []).map((c) => ({ value: c.id, label: c.name })),
+  ];
 
   const create = trpc.person.create.useMutation({
     onSuccess: async () => {
@@ -40,6 +58,9 @@ function PersonCreateDialog() {
       setFirstName("");
       setLastName("");
       setEmail("");
+      setPhone("");
+      setJobTitle("");
+      setCompanyId(NO_COMPANY);
       await utils.person.list.invalidate();
     },
     onError: (err) => toast.error(formatTrpcError(err)),
@@ -48,27 +69,85 @@ function PersonCreateDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button>Neuer Kontakt</Button>} />
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Neuer Kontakt</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <Label>Vorname</Label>
-            <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+            <Label htmlFor="person-first-name">Vorname</Label>
+            <Input
+              id="person-first-name"
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+            />
           </div>
           <div className="space-y-1.5">
-            <Label>Nachname</Label>
-            <Input value={lastName} onChange={(e) => setLastName(e.target.value)} />
+            <Label htmlFor="person-last-name">Nachname</Label>
+            <Input
+              id="person-last-name"
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+            />
           </div>
           <div className="space-y-1.5">
-            <Label>E-Mail</Label>
-            <Input value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Label htmlFor="person-email">E-Mail</Label>
+            <Input
+              id="person-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="person-phone">Telefon</Label>
+            <Input
+              id="person-phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="person-job-title">Position</Label>
+            <Input
+              id="person-job-title"
+              value={jobTitle}
+              onChange={(e) => setJobTitle(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="person-company">Firma</Label>
+            <Select
+              items={companyItems}
+              value={companyId}
+              onValueChange={(v) => setCompanyId(v ?? NO_COMPANY)}
+            >
+              <SelectTrigger id="person-company" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {companyItems.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>
+                    {c.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <Button
             className="w-full"
             disabled={!firstName || !lastName || create.isPending}
-            onClick={() => create.mutate({ firstName, lastName, email })}
+            onClick={() =>
+              create.mutate({
+                firstName,
+                lastName,
+                email,
+                phone,
+                jobTitle,
+                companyId: companyId === NO_COMPANY ? null : companyId,
+              })
+            }
           >
             Erstellen
           </Button>
@@ -96,14 +175,14 @@ function CompanyCreateDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button variant="outline">Neue Firma</Button>} />
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Neue Firma</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <Label>Name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Label htmlFor="company-name">Name</Label>
+            <Input id="company-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <Button
             className="w-full"
@@ -139,6 +218,7 @@ function PeopleTable() {
             <TableHead>Name</TableHead>
             <TableHead>Firma</TableHead>
             <TableHead>E-Mail</TableHead>
+            <TableHead>Telefon</TableHead>
             <TableHead>Lead Score</TableHead>
           </TableRow>
         </TableHeader>
@@ -152,6 +232,7 @@ function PeopleTable() {
               </TableCell>
               <TableCell>{p.company?.name ?? "—"}</TableCell>
               <TableCell>{p.email ?? "—"}</TableCell>
+              <TableCell>{p.phone ?? "—"}</TableCell>
               <TableCell>
                 <Badge variant="secondary">{p.leadScore}</Badge>
               </TableCell>
