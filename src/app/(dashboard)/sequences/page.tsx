@@ -74,28 +74,29 @@ export default function SequencesPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-1.5">
-            <Label>Name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Label htmlFor="sequence-name">Name</Label>
+            <Input id="sequence-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
 
           <div className="space-y-3">
             {steps.map((step, i) => (
               <div key={i} className="grid grid-cols-1 gap-2 rounded-md border p-3 sm:grid-cols-[100px_140px_1fr_auto]">
                 <div className="space-y-1">
-                  <Label className="text-xs">Tag</Label>
+                  <Label htmlFor={`sequence-step-${i}-day`} className="text-xs">Tag</Label>
                   <Input
+                    id={`sequence-step-${i}-day`}
                     type="number"
                     value={step.dayOffset}
                     onChange={(e) => updateStep(i, { dayOffset: Number(e.target.value) })}
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs">Kanal</Label>
+                  <Label htmlFor={`sequence-step-${i}-channel`} className="text-xs">Kanal</Label>
                   <Select
                     value={step.channel}
                     onValueChange={(v) => updateStep(i, { channel: v as DraftStep["channel"] })}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id={`sequence-step-${i}-channel`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -108,8 +109,9 @@ export default function SequencesPage() {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs">Inhalt</Label>
+                  <Label htmlFor={`sequence-step-${i}-content`} className="text-xs">Inhalt</Label>
                   <Textarea
+                    id={`sequence-step-${i}-content`}
                     value={step.content}
                     onChange={(e) => updateStep(i, { content: e.target.value })}
                     rows={1}
@@ -120,6 +122,7 @@ export default function SequencesPage() {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label={`Schritt ${i + 1} entfernen`}
                     onClick={() => setSteps((s) => s.filter((_, idx) => idx !== i))}
                   >
                     <Trash2 className="size-4" />

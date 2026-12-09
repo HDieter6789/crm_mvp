@@ -124,16 +124,16 @@ export default function WorkflowsPage() {
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-1.5">
-                  <Label>Name</Label>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} />
+                  <Label htmlFor="workflow-name">Name</Label>
+                  <Input id="workflow-name" value={name} onChange={(e) => setName(e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Trigger-Entität</Label>
+                  <Label htmlFor="workflow-entity">Trigger-Entität</Label>
                   <Select
                     value={triggerEntity}
                     onValueChange={(v) => setTriggerEntity(v as typeof triggerEntity)}
                   >
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger id="workflow-entity" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -146,8 +146,8 @@ export default function WorkflowsPage() {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Trigger-Event</Label>
-                  <Input value={triggerEvent} onChange={(e) => setTriggerEvent(e.target.value)} />
+                  <Label htmlFor="workflow-event">Trigger-Event</Label>
+                  <Input id="workflow-event" value={triggerEvent} onChange={(e) => setTriggerEvent(e.target.value)} />
                 </div>
               </div>
 
@@ -159,6 +159,7 @@ export default function WorkflowsPage() {
                     className="grid grid-cols-1 gap-2 rounded-md border p-3 *:min-w-0 lg:grid-cols-[1fr_160px_1fr_auto] lg:border-0 lg:p-0"
                   >
                     <Input
+                      aria-label={`Bedingung ${i + 1}: Feld`}
                       placeholder="Feld (z. B. stage)"
                       value={c.field}
                       onChange={(e) =>
@@ -177,7 +178,7 @@ export default function WorkflowsPage() {
                         )
                       }
                     >
-                      <SelectTrigger className="w-full">
+                      <SelectTrigger aria-label={`Bedingung ${i + 1}: Operator`} className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -189,6 +190,7 @@ export default function WorkflowsPage() {
                       </SelectContent>
                     </Select>
                     <Input
+                      aria-label={`Bedingung ${i + 1}: Wert`}
                       placeholder="Wert"
                       value={c.value}
                       onChange={(e) =>
@@ -238,7 +240,7 @@ export default function WorkflowsPage() {
                         )
                       }
                     >
-                      <SelectTrigger className="w-full">
+                      <SelectTrigger aria-label={`Aktion ${i + 1}: Typ`} className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -250,6 +252,7 @@ export default function WorkflowsPage() {
                       </SelectContent>
                     </Select>
                     <Input
+                      aria-label={`Aktion ${i + 1}: Config (JSON)`}
                       placeholder='Config als JSON, z. B. {"title":"..."}'
                       value={a.configText}
                       onChange={(e) =>

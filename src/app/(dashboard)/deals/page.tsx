@@ -214,7 +214,7 @@ function StageSelect({ dealId, stage }: { dealId: string; stage: string }) {
         update.mutate({ id: dealId, stage: value as (typeof STAGES)[number] })
       }
     >
-      <SelectTrigger className="h-7 w-full text-xs">
+      <SelectTrigger aria-label="Stage ändern" className="h-7 w-full text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
