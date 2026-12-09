@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
+import { deleteEntityCascade } from "../../../src/server/entities/deleteCascade";
 
 // #76: the "Neuer Kontakt" / "Neuer Deal" dialogs capture the core fields
 // (person: phone, job title, company; deal: stage, company, person), every
@@ -97,25 +98,28 @@ test.afterAll(async () => {
   const personIds = people.map((p) => p.id);
   const companyIds = companies.map((c) => c.id);
   const entityIds = [...dealIds, ...personIds, ...companyIds];
-  if (entityIds.length > 0) {
-    await db.task.deleteMany({
-      where: { OR: [{ personId: { in: personIds } }, { relatedEntityId: { in: entityIds } }] },
-    });
-    await db.activityEvent.deleteMany({ where: { entityId: { in: entityIds } } });
-    await db.customFieldValue.deleteMany({ where: { entityId: { in: entityIds } } });
-    await db.deal.deleteMany({ where: { id: { in: dealIds } } });
-    await db.person.deleteMany({ where: { id: { in: personIds } } });
-    await db.company.deleteMany({ where: { id: { in: companyIds } } });
-  }
+  // Same cascade as the app (#77): deals, then people, then companies.
+  for (const id of dealIds) await db.$transaction((tx) => deleteEntityCascade(tx, "DEAL", id));
+  for (const id of personIds) await db.$transaction((tx) => deleteEntityCascade(tx, "PERSON", id));
+  for (const id of companyIds) await db.$transaction((tx) => deleteEntityCascade(tx, "COMPANY", id));
   const leftovers = {
     companies: await db.company.count({ where: { name: { startsWith: PREFIX } } }),
     persons: await db.person.count({ where: { firstName: { startsWith: PREFIX } } }),
     deals: await db.deal.count({ where: { title: { startsWith: PREFIX } } }),
     activityEvents: await db.activityEvent.count({ where: { entityId: { in: entityIds } } }),
+    tasks: await db.task.count({ where: { relatedEntityId: { in: entityIds } } }),
+    customFieldValues: await db.customFieldValue.count({ where: { entityId: { in: entityIds } } }),
   };
   await db.$disconnect();
   console.log(`[create-fields-cleanup] ${PREFIX}: leftovers=${JSON.stringify(leftovers)}`);
-  expect(leftovers).toEqual({ companies: 0, persons: 0, deals: 0, activityEvents: 0 });
+  expect(leftovers).toEqual({
+    companies: 0,
+    persons: 0,
+    deals: 0,
+    activityEvents: 0,
+    tasks: 0,
+    customFieldValues: 0,
+  });
 });
 
 test("Neuer Kontakt: Telefon, Position, Firma → Liste, Detailseite, nach Reload", async () => {
