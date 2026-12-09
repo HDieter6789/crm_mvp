@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc/client";
 import { formatTrpcError } from "@/lib/formatTrpcError";
@@ -75,12 +75,14 @@ function CustomFieldRow({
   onSave: (value: string | number | boolean | null) => void;
 }) {
   const [value, setValue] = useState(initialValue);
+  const id = useId();
 
   if (type === "BOOLEAN") {
     return (
       <div className="flex items-center justify-between">
-        <Label>{label}</Label>
+        <Label htmlFor={id}>{label}</Label>
         <Switch
+          id={id}
           checked={Boolean(value)}
           onCheckedChange={(checked) => {
             setValue(checked);
@@ -93,8 +95,9 @@ function CustomFieldRow({
 
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       <Input
+        id={id}
         type={type === "NUMBER" ? "number" : type === "DATE" ? "date" : "text"}
         value={
           value instanceof Date

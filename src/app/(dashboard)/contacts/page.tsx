@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "@/lib/trpc/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -230,7 +231,15 @@ function PeopleTable() {
                   {p.firstName} {p.lastName}
                 </Link>
               </TableCell>
-              <TableCell>{p.company?.name ?? "—"}</TableCell>
+              <TableCell>
+                {p.company ? (
+                  <Link href={`/companies/${p.company.id}`} className="hover:underline">
+                    {p.company.name}
+                  </Link>
+                ) : (
+                  "—"
+                )}
+              </TableCell>
               <TableCell>{p.email ?? "—"}</TableCell>
               <TableCell>{p.phone ?? "—"}</TableCell>
               <TableCell>
@@ -262,8 +271,12 @@ function CompaniesTable() {
         </TableHeader>
         <TableBody>
           {(companies.data ?? []).map((c) => (
-            <TableRow key={c.id}>
-              <TableCell className="font-medium">{c.name}</TableCell>
+            <TableRow key={c.id} className="cursor-pointer">
+              <TableCell>
+                <Link href={`/companies/${c.id}`} className="font-medium hover:underline">
+                  {c.name}
+                </Link>
+              </TableCell>
               <TableCell>{c.industry ?? "—"}</TableCell>
               <TableCell>{c.website ?? "—"}</TableCell>
             </TableRow>
@@ -274,16 +287,33 @@ function CompaniesTable() {
   );
 }
 
+const TABS = ["people", "companies"] as const;
+
 export default function ContactsPage() {
+  // The active tab lives in ?tab= so the company breadcrumb ("Firmen") and
+  // the back button land on the companies tab.
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tab = searchParams.get("tab") === "companies" ? "companies" : "people";
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Kontakte</h1>
         <p className="text-sm text-muted-foreground">
-          Personen und Firmen – klicke auf eine Person für die Detailansicht.
+          Personen und Firmen – klicke auf einen Namen für die Detailansicht.
         </p>
       </div>
-      <Tabs defaultValue="people">
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          if (!TABS.includes(value as (typeof TABS)[number])) return;
+          router.replace(value === "people" ? pathname : `${pathname}?tab=${value}`, {
+            scroll: false,
+          });
+        }}
+      >
         <TabsList>
           <TabsTrigger value="people">Personen</TabsTrigger>
           <TabsTrigger value="companies">Firmen</TabsTrigger>

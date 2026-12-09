@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc/client";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { CrmEntityType } from "@prisma/client";
 import {
   Select,
   SelectContent,
@@ -119,9 +121,23 @@ function TimelineItemContent({ entry }: { entry: TimelineEntry }) {
   }
 }
 
-export function ActivityTimeline({ personId }: { personId: string }) {
+/** The entity's getTimeline query; only the matching one is enabled. */
+function useEntityTimeline(entityType: CrmEntityType, entityId: string) {
+  const person = trpc.person.getTimeline.useQuery(entityId, { enabled: entityType === "PERSON" });
+  const company = trpc.company.getTimeline.useQuery(entityId, { enabled: entityType === "COMPANY" });
+  const deal = trpc.deal.getTimeline.useQuery(entityId, { enabled: entityType === "DEAL" });
+  return entityType === "PERSON" ? person : entityType === "COMPANY" ? company : deal;
+}
+
+export function ActivityTimeline({
+  entityType,
+  entityId,
+}: {
+  entityType: CrmEntityType;
+  entityId: string;
+}) {
   const [filter, setFilter] = useState<string>("ALL");
-  const timeline = trpc.person.getTimeline.useQuery(personId);
+  const timeline = useEntityTimeline(entityType, entityId);
 
   const filtered = useMemo(() => {
     const data = timeline.data ?? [];
@@ -132,10 +148,10 @@ export function ActivityTimeline({ personId }: { personId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">Aktivitäts-Timeline</h3>
-        <Select value={filter} onValueChange={(v) => setFilter(v ?? "ALL")}>
-          <SelectTrigger className="w-44">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Aktivitäts-Timeline</h2>
+        <Select items={FILTERS} value={filter} onValueChange={(v) => setFilter(v ?? "ALL")}>
+          <SelectTrigger aria-label="Timeline filtern" className="w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -150,6 +166,20 @@ export function ActivityTimeline({ personId }: { personId: string }) {
 
       <Separator />
 
+      {timeline.isLoading && (
+        <div className="space-y-4">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex gap-3">
+              <Skeleton className="size-7 shrink-0 rounded-full" />
+              <div className="flex-1 space-y-1.5">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-3 w-1/3" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <ol className="space-y-4">
         {filtered.map((entry) => {
           const Icon = iconFor(entry.kind === "CALL" ? "CALL" : entry.type);
@@ -158,7 +188,7 @@ export function ActivityTimeline({ personId }: { personId: string }) {
               <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted">
                 <Icon className="size-3.5 text-muted-foreground" />
               </div>
-              <div className="flex-1">
+              <div className="min-w-0 flex-1 break-words">
                 <TimelineItemContent entry={entry} />
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {new Date(entry.createdAt).toLocaleString("de-DE")}
@@ -170,10 +200,10 @@ export function ActivityTimeline({ personId }: { personId: string }) {
             </li>
           );
         })}
-        {filtered.length === 0 && (
-          <p className="text-sm text-muted-foreground">Keine Einträge für diesen Filter.</p>
-        )}
       </ol>
+      {!timeline.isLoading && filtered.length === 0 && (
+        <p className="text-sm text-muted-foreground">Keine Einträge für diesen Filter.</p>
+      )}
     </div>
   );
 }

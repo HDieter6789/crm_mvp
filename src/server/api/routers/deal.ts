@@ -12,6 +12,7 @@ import {
 } from "@/server/customFields/upsertByKey";
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
 import { clearable, definedOnly } from "../clearable";
+import { getEntityTimeline } from "@/server/timeline/entityTimeline";
 
 const dealStageSchema = z.enum([
   "LEAD",
@@ -84,6 +85,11 @@ export const dealRouter = createTRPCRouter({
     }
     return deal;
   }),
+
+  /** Events, tasks and calls linked to the deal, newest first (see getEntityTimeline). */
+  getTimeline: crmProcedure
+    .input(z.string())
+    .query(({ ctx, input }) => getEntityTimeline(ctx.db, "DEAL", input)),
 
   create: crmProcedure.input(dealInput).mutation(async ({ ctx, input }) => {
     const { customFields, ...rest } = input;

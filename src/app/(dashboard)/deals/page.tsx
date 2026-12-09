@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { trpc } from "@/lib/trpc/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -32,34 +33,15 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { formatTrpcError } from "@/lib/formatTrpcError";
-
-const STAGES = [
-  "LEAD",
-  "QUALIFIED",
-  "PROPOSAL",
-  "NEGOTIATION",
-  "CLOSED_WON",
-  "CLOSED_LOST",
-] as const;
-
-const STAGE_LABELS: Record<(typeof STAGES)[number], string> = {
-  LEAD: "Lead",
-  QUALIFIED: "Qualifiziert",
-  PROPOSAL: "Angebot",
-  NEGOTIATION: "Verhandlung",
-  CLOSED_WON: "Gewonnen",
-  CLOSED_LOST: "Verloren",
-};
-
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(
-    amount
-  );
-}
+import { StageSelect } from "@/components/deals/StageSelect";
+import {
+  STAGES,
+  STAGE_ITEMS,
+  STAGE_LABELS,
+  formatCurrency,
+} from "@/components/deals/stages";
 
 const NONE = "__none__";
-
-const STAGE_ITEMS = STAGES.map((s) => ({ value: s, label: STAGE_LABELS[s] }));
 
 function DealCreateDialog() {
   const utils = trpc.useUtils();
@@ -195,39 +177,6 @@ function DealCreateDialog() {
   );
 }
 
-function StageSelect({ dealId, stage }: { dealId: string; stage: string }) {
-  const utils = trpc.useUtils();
-  const update = trpc.deal.update.useMutation({
-    onSuccess: async () => {
-      toast.success("Stage aktualisiert.");
-      await utils.deal.kanbanBoard.invalidate();
-      await utils.deal.list.invalidate();
-    },
-    onError: (err) => toast.error(formatTrpcError(err)),
-  });
-
-  return (
-    <Select
-      items={STAGE_ITEMS}
-      value={stage}
-      onValueChange={(value) =>
-        update.mutate({ id: dealId, stage: value as (typeof STAGES)[number] })
-      }
-    >
-      <SelectTrigger aria-label="Stage ändern" className="h-7 w-full text-xs">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {STAGES.map((s) => (
-          <SelectItem key={s} value={s}>
-            {STAGE_LABELS[s]}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 function KanbanBoard() {
   const board = trpc.deal.kanbanBoard.useQuery();
 
@@ -241,16 +190,25 @@ function KanbanBoard() {
           </div>
           <div className="space-y-2">
             {column.deals.map((deal) => (
-              <Card key={deal.id}>
+              // The title link is stretched over the whole card (after:inset-0);
+              // the stage select sits above it (relative z-10) so it stays usable.
+              <Card key={deal.id} className="relative transition-colors hover:bg-muted/40">
                 <CardContent className="space-y-2 p-3">
-                  <p className="text-sm font-medium">{deal.title}</p>
+                  <Link
+                    href={`/deals/${deal.id}`}
+                    className="block text-sm font-medium after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:ring-3 focus-visible:after:ring-inset focus-visible:after:ring-ring/50"
+                  >
+                    {deal.title}
+                  </Link>
                   <p className="text-xs text-muted-foreground">
                     {formatCurrency(deal.amount)}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {deal.company?.name ?? deal.person?.firstName ?? "—"}
                   </p>
-                  <StageSelect dealId={deal.id} stage={deal.stage} />
+                  <div className="relative z-10">
+                    <StageSelect dealId={deal.id} stage={deal.stage} />
+                  </div>
                 </CardContent>
               </Card>
             ))}
@@ -276,8 +234,24 @@ function DealsTable() {
       <TableBody>
         {(deals.data ?? []).map((deal) => (
           <TableRow key={deal.id}>
-            <TableCell className="font-medium">{deal.title}</TableCell>
-            <TableCell>{deal.company?.name ?? deal.person?.firstName ?? "—"}</TableCell>
+            <TableCell>
+              <Link href={`/deals/${deal.id}`} className="font-medium hover:underline">
+                {deal.title}
+              </Link>
+            </TableCell>
+            <TableCell>
+              {deal.company ? (
+                <Link href={`/companies/${deal.company.id}`} className="hover:underline">
+                  {deal.company.name}
+                </Link>
+              ) : deal.person ? (
+                <Link href={`/contacts/${deal.person.id}`} className="hover:underline">
+                  {deal.person.firstName} {deal.person.lastName}
+                </Link>
+              ) : (
+                "—"
+              )}
+            </TableCell>
             <TableCell>{formatCurrency(deal.amount)}</TableCell>
             <TableCell>
               <Badge variant="outline">{STAGE_LABELS[deal.stage]}</Badge>
