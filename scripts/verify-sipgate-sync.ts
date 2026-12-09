@@ -90,10 +90,10 @@ async function testSyncLogicWithFixtures() {
   const fixtureEntries: SipgateHistoryEntry[] = [
     {
       id: "sg-1",
-      type: "call",
-      direction: "incoming",
+      type: "CALL",
+      direction: "INCOMING",
       incoming: true,
-      status: "ANSWERED",
+      status: "PICKUP",
       source: "+49 160 1112222",
       target: "+4930123456",
       created: "2026-11-20T10:00:00.000Z",
@@ -101,10 +101,10 @@ async function testSyncLogicWithFixtures() {
     },
     {
       id: "sg-2",
-      type: "call",
-      direction: "incoming",
+      type: "CALL",
+      direction: "MISSED_INCOMING",
       incoming: true,
-      status: "MISSED",
+      status: "NOPICKUP",
       source: "+49 160 9998888", // not a known person
       target: "+4930123456",
       created: "2026-11-20T11:00:00.000Z",
@@ -112,8 +112,8 @@ async function testSyncLogicWithFixtures() {
     },
     {
       id: "sg-3",
-      type: "voicemail", // non-call, must be skipped
-      direction: "incoming",
+      type: "VOICEMAIL", // non-call, must be skipped
+      direction: "INCOMING",
       incoming: true,
       source: "+49 160 1112222",
       target: "+4930123456",
@@ -151,6 +151,8 @@ async function testSyncLogicWithFixtures() {
     "unmatched log row has personId null",
     sipgateCallLogs.get("sg-2")?.personId === null
   );
+  assert("CALL/INCOMING/PICKUP logged as INCOMING", sipgateCallLogs.get("sg-1")?.direction === "INCOMING");
+  assert("CALL/MISSED_INCOMING/NOPICKUP logged as MISSED", sipgateCallLogs.get("sg-2")?.direction === "MISSED");
 
   // Re-run against the SAME fixture: must be idempotent (no duplicate Call rows).
   const secondRun = await syncSipgateHistory(db as never);

@@ -18,20 +18,42 @@ export function normalizePhoneNumber(raw: string): string {
   return (hasPlus ? "+" : "") + digits;
 }
 
+/** Upper-cases an enum value from sipgate; official values are upper-case, legacy fixtures lower-case. */
+function upper(value: unknown): string {
+  return typeof value === "string" ? value.toUpperCase() : "";
+}
+
+function isCall(entry: SipgateHistoryEntry): boolean {
+  return upper(entry.type) === "CALL";
+}
+
 /**
- * Best-effort "was this call missed" check. See the CAVEAT in client.ts:
- * the exact `status` values sipgate returns couldn't be confirmed against
- * real data (this account's history is empty). Falls back to a
- * duration-based heuristic for incoming calls when `status` is absent or
- * unrecognized.
+ * Incoming vs outgoing, from the official `direction` enum
+ * (INCOMING | MISSED_INCOMING → incoming, OUTGOING | MISSED_OUTGOING →
+ * outgoing). Falls back to the boolean `incoming` for unknown values.
+ */
+function isIncoming(entry: SipgateHistoryEntry): boolean {
+  const d = upper(entry.direction);
+  if (d === "INCOMING" || d === "MISSED_INCOMING") return true;
+  if (d === "OUTGOING" || d === "MISSED_OUTGOING") return false;
+  return entry.incoming;
+}
+
+/**
+ * "Was this call missed". Per the official API (see client.ts) a missed
+ * call has a MISSED_* `direction` or a NOPICKUP/BUSY `status`; the legacy
+ * MISSED/NOANSWER status values are still honoured. Only when neither field
+ * is conclusive (no MISSED_* direction, status absent or unrecognized) does
+ * this fall back to the incoming-with-duration-0 heuristic.
  */
 function wasMissed(entry: SipgateHistoryEntry): boolean {
-  if (entry.status) {
-    const s = entry.status.toUpperCase();
-    if (s.includes("MISS") || s.includes("NOANSWER")) return true;
-    if (s.includes("ANSWER")) return false;
+  if (upper(entry.direction).startsWith("MISSED_")) return true;
+  const s = upper(entry.status);
+  if (s === "NOPICKUP" || s === "BUSY" || s.includes("MISS") || s.includes("NOANSWER")) {
+    return true;
   }
-  return entry.incoming && (entry.duration ?? 0) === 0;
+  if (s === "PICKUP" || s === "FORWARD" || s.includes("ANSWER")) return false;
+  return isIncoming(entry) && (entry.duration ?? 0) === 0;
 }
 
 export interface SipgateSyncResult {
@@ -83,7 +105,7 @@ export async function syncSipgateHistory(
   }
 
   for (const entry of entries) {
-    if (entry.type !== "call") {
+    if (!isCall(entry)) {
       result.skippedNonCall += 1;
       continue;
     }
@@ -96,12 +118,13 @@ export async function syncSipgateHistory(
       continue;
     }
 
-    const counterpartRaw = entry.incoming ? entry.source : entry.target;
+    const incoming = isIncoming(entry);
+    const counterpartRaw = incoming ? entry.source : entry.target;
     const counterpartE164 = normalizePhoneNumber(counterpartRaw);
     const personId = personByNormalizedPhone.get(counterpartE164) ?? null;
     const direction = wasMissed(entry)
       ? "MISSED"
-      : entry.incoming
+      : incoming
         ? "INCOMING"
         : "OUTGOING";
 
@@ -110,7 +133,7 @@ export async function syncSipgateHistory(
       const call = await db.call.create({
         data: {
           personId,
-          direction: entry.incoming ? "INBOUND" : "OUTBOUND",
+          direction: incoming ? "INBOUND" : "OUTBOUND",
           durationSeconds: entry.duration ?? 0,
           voicemailLeft: false,
           createdAt: new Date(entry.created),

@@ -18,27 +18,62 @@
 const SIPGATE_BASE_URL = "https://api.sipgate.com/v2";
 const SIPGATE_TIMEOUT_MS = 10_000;
 
-export type SipgateHistoryDirection = "incoming" | "outgoing";
+/**
+ * Official enums from sipgate's API v2 (HistoryEntryResponse in
+ * https://api.sipgate.com/v2/swagger.json). The lower-case variants are
+ * legacy/fallback values this client originally assumed; they are kept so
+ * older fixtures and any non-standard payloads still parse. Compare these
+ * case-insensitively (see sync.ts), never with `===` against one spelling.
+ */
+export type SipgateHistoryType =
+  | "CALL"
+  | "VOICEMAIL"
+  | "SMS"
+  | "FAX"
+  /** legacy/fallback */
+  | "call"
+  | "voicemail"
+  | "sms"
+  | "fax";
+
+export type SipgateHistoryDirection =
+  | "INCOMING"
+  | "OUTGOING"
+  | "MISSED_INCOMING"
+  | "MISSED_OUTGOING"
+  /** legacy/fallback */
+  | "incoming"
+  | "outgoing";
+
+export type SipgateHistoryStatus =
+  | "NOPICKUP"
+  | "BUSY"
+  | "PICKUP"
+  | "FORWARD"
+  /** legacy/fallback values the first version of wasMissed() assumed; not in the swagger */
+  | "ANSWERED"
+  | "MISSED"
+  | "NOANSWER";
 
 /**
- * Field names follow sipgate's official Node.js client library
- * (sipgate-io/sipgateio-node) interface for history items: id, source,
- * target, type, direction, incoming, status, duration, created.
+ * Field names and the `type`/`direction`/`status` enums follow sipgate's
+ * official API v2 swagger (HistoryEntryResponse) and the official Node.js
+ * client library (sipgate-io/sipgateio-node): id, source, target, type,
+ * direction, incoming, status, duration, created.
  *
- * CAVEAT (be honest about this): this account's history is currently empty
- * (totalCount: 0), so these exact field names and the `status` enum's
- * actual values could not be confirmed against a real response — only
- * against documented/community client library shapes. The missed-call
- * heuristic below should be spot-checked against real data once this
- * account has call history, and adjusted if `status` values differ.
+ * CAVEAT: this account's history was empty (totalCount: 0) when this was
+ * written, so the shapes are checked against the swagger, not against a real
+ * response. `duration` is only documented by the node lib (unit undocumented,
+ * treated as seconds). Missed calls are signalled by a MISSED_* `direction`
+ * or a NOPICKUP/BUSY `status`; the duration heuristic in sync.ts is only a
+ * fallback for entries where neither field is conclusive.
  */
 export interface SipgateHistoryEntry {
   id: string;
-  type: "call" | "voicemail" | "fax" | "sms";
+  type: SipgateHistoryType;
   direction: SipgateHistoryDirection;
   incoming: boolean;
-  /** Observed/documented values include things like "ANSWERED", "MISSED", "NOANSWER" — unconfirmed against live data, see caveat above. */
-  status?: string;
+  status?: SipgateHistoryStatus | (string & {});
   /** E.164-ish number of the other party, as sipgate reports it. */
   source: string;
   target: string;
