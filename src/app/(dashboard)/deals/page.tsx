@@ -57,11 +57,29 @@ function formatCurrency(amount: number) {
   );
 }
 
+const NONE = "__none__";
+
+const STAGE_ITEMS = STAGES.map((s) => ({ value: s, label: STAGE_LABELS[s] }));
+
 function DealCreateDialog() {
   const utils = trpc.useUtils();
+  const companies = trpc.company.list.useQuery();
+  const people = trpc.person.list.useQuery();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
+  const [stage, setStage] = useState<(typeof STAGES)[number]>("LEAD");
+  const [companyId, setCompanyId] = useState(NONE);
+  const [personId, setPersonId] = useState(NONE);
+
+  const companyItems = [
+    { value: NONE, label: "Keine Firma" },
+    ...(companies.data ?? []).map((c) => ({ value: c.id, label: c.name })),
+  ];
+  const personItems = [
+    { value: NONE, label: "Keine Person" },
+    ...(people.data ?? []).map((p) => ({ value: p.id, label: `${p.firstName} ${p.lastName}` })),
+  ];
 
   const create = trpc.deal.create.useMutation({
     onSuccess: async () => {
@@ -69,6 +87,9 @@ function DealCreateDialog() {
       setOpen(false);
       setTitle("");
       setAmount("");
+      setStage("LEAD");
+      setCompanyId(NONE);
+      setPersonId(NONE);
       await utils.deal.kanbanBoard.invalidate();
       await utils.deal.list.invalidate();
     },
@@ -78,23 +99,93 @@ function DealCreateDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button>Neuer Deal</Button>} />
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Neuer Deal</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <Label>Titel</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            <Label htmlFor="deal-title">Titel</Label>
+            <Input id="deal-title" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
           <div className="space-y-1.5">
-            <Label>Betrag (€)</Label>
-            <Input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <Label htmlFor="deal-amount">Betrag (€)</Label>
+            <Input
+              id="deal-amount"
+              type="number"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="deal-stage">Stage</Label>
+            <Select
+              items={STAGE_ITEMS}
+              value={stage}
+              onValueChange={(v) => setStage((v ?? "LEAD") as (typeof STAGES)[number])}
+            >
+              <SelectTrigger id="deal-stage" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STAGE_ITEMS.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="deal-company">Firma</Label>
+            <Select
+              items={companyItems}
+              value={companyId}
+              onValueChange={(v) => setCompanyId(v ?? NONE)}
+            >
+              <SelectTrigger id="deal-company" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {companyItems.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>
+                    {c.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="deal-person">Person</Label>
+            <Select
+              items={personItems}
+              value={personId}
+              onValueChange={(v) => setPersonId(v ?? NONE)}
+            >
+              <SelectTrigger id="deal-person" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {personItems.map((p) => (
+                  <SelectItem key={p.value} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <Button
             className="w-full"
             disabled={!title || !amount || create.isPending}
-            onClick={() => create.mutate({ title, amount: Number(amount) })}
+            onClick={() =>
+              create.mutate({
+                title,
+                amount: Number(amount),
+                stage,
+                companyId: companyId === NONE ? null : companyId,
+                personId: personId === NONE ? null : personId,
+              })
+            }
           >
             Erstellen
           </Button>
@@ -117,6 +208,7 @@ function StageSelect({ dealId, stage }: { dealId: string; stage: string }) {
 
   return (
     <Select
+      items={STAGE_ITEMS}
       value={stage}
       onValueChange={(value) =>
         update.mutate({ id: dealId, stage: value as (typeof STAGES)[number] })

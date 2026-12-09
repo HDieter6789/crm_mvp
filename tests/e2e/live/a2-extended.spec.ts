@@ -1060,7 +1060,7 @@ test("Validierungsregel PERSON (requiresField jobTitle): API + UI zeigen errorMe
     expect(bad.status).toBe(400);
     expect(bad.error?.message).toBe(errorMessage);
 
-    // UI: the "Neuer Kontakt" dialog has no jobTitle field → rule message as toast.
+    // UI: "Neuer Kontakt" with Position left empty → rule message as toast.
     await page.goto("/contacts");
     await page.getByRole("button", { name: "Neuer Kontakt" }).click();
     const dialog = page.getByRole("dialog");
