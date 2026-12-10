@@ -155,7 +155,7 @@ test("Neuer Kontakt: Telefon, Position, Firma → Liste, Detailseite, nach Reloa
   await expect(row).toContainText(company.name);
   await expect(row).toContainText(person.phone);
 
-  await row.getByRole("link").click();
+  await row.getByRole("link", { name: `${person.firstName} ${person.lastName}` }).click();
   await page.waitForURL(`**/contacts/${stored.id}`);
   // Second pass after a reload: persisted, not just optimistic UI state.
   for (let i = 0; i < 2; i++) {
