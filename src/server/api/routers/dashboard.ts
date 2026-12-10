@@ -1,5 +1,6 @@
 import { createTRPCRouter, crmProcedure, type TRPCContext } from "../trpc";
 import { filterExistingRefs } from "@/server/entities/deleteCascade";
+import { getWonDealsStats } from "@/server/deals/wonDealsStats";
 
 const RECENT_ACTIVITY_LIMIT = 20;
 // Orphaned events (entity deleted, #77) are skipped, so read in pages until
@@ -9,18 +10,15 @@ const RECENT_ACTIVITY_MAX_PAGES = 10;
 
 export const dashboardRouter = createTRPCRouter({
   stats: crmProcedure.query(async ({ ctx }) => {
-    const [peopleCount, companyCount, openDealsCount, wonDealsAgg, openTasks] =
+    const [peopleCount, companyCount, openDealsCount, wonDeals, openTasks] =
       await Promise.all([
         ctx.db.person.count(),
         ctx.db.company.count(),
         ctx.db.deal.count({
           where: { stage: { notIn: ["CLOSED_WON", "CLOSED_LOST"] } },
         }),
-        ctx.db.deal.aggregate({
-          where: { stage: "CLOSED_WON" },
-          _sum: { amount: true },
-          _count: true,
-        }),
+        // Overflow-safe (#89): amounts outside 0…DEAL_AMOUNT_MAX are skipped.
+        getWonDealsStats(ctx.db),
         countOpenTasks(ctx.db),
       ]);
 
@@ -28,8 +26,9 @@ export const dashboardRouter = createTRPCRouter({
       peopleCount,
       companyCount,
       openDealsCount,
-      wonDealsCount: wonDealsAgg._count,
-      wonDealsAmount: wonDealsAgg._sum.amount ?? 0,
+      wonDealsCount: wonDeals.count,
+      wonDealsAmount: wonDeals.amount,
+      wonDealsExcludedCount: wonDeals.excludedCount,
       openTasks,
     };
   }),
