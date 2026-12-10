@@ -337,7 +337,7 @@ test("Person: Zuordnung zur QA-Firma + bearbeiten (tRPC) → Detailseite nach Re
 
   await page.goto(`/contacts/${person.id}`);
   await page.reload();
-  await expect(page.getByText(`${person.firstName} ${person.editedLastName}`)).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${person.firstName} ${person.editedLastName}` })).toBeVisible();
   await expect(page.getByText("QA-Tester")).toBeVisible();
   await expect(page.getByText("+49 30 0000000")).toBeVisible();
   await expect(page.getByText(person.email)).toBeVisible();
@@ -447,7 +447,7 @@ test("Task: an QA-Person anlegen, erledigt markieren → nach Reload persistiert
   await page.getByPlaceholder("Neue Aufgabe…").fill(taskTitle);
   await page.getByPlaceholder("Neue Aufgabe…").press("Enter");
 
-  const openItem = page.locator("li").filter({ hasText: taskTitle });
+  const openItem = page.locator("li").filter({ hasText: taskTitle, has: page.getByRole("checkbox") });
   await expect(openItem).toBeVisible();
   await expect.poll(async () => (await db.task.findFirst({ where: { title: taskTitle } }))?.id).toBeTruthy();
   const task = await db.task.findFirst({ where: { title: taskTitle } });

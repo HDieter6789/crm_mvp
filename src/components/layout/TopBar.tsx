@@ -57,7 +57,7 @@ export function TopBar() {
           </span>
         )}
         <Avatar className="size-7">
-          <AvatarFallback className="text-xs">{initials}</AvatarFallback>
+          <AvatarFallback className="text-xs text-foreground">{initials}</AvatarFallback>
         </Avatar>
         <Button
           variant="ghost"

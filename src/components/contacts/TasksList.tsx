@@ -5,23 +5,43 @@ import { trpc } from "@/lib/trpc/client";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Plus } from "lucide-react";
+import type { CrmEntityType } from "@prisma/client";
 
-export function TasksList({ personId }: { personId: string }) {
+/**
+ * Tasks of a Person, Company or Deal: create + mark as done. Person tasks
+ * are linked via `personId` (as before), Company/Deal tasks via the
+ * polymorphic relatedEntityType/relatedEntityId pair.
+ */
+export function TasksList({
+  entityType,
+  entityId,
+}: {
+  entityType: CrmEntityType;
+  entityId: string;
+}) {
   const utils = trpc.useUtils();
-  const tasks = trpc.task.listForEntity.useQuery({ entityType: "PERSON", entityId: personId });
+  const tasks = trpc.task.listForEntity.useQuery({ entityType, entityId });
   const [title, setTitle] = useState("");
+
+  const refresh = () =>
+    Promise.all([
+      utils.task.listForEntity.invalidate({ entityType, entityId }),
+      entityType === "PERSON"
+        ? utils.person.getTimeline.invalidate(entityId)
+        : entityType === "COMPANY"
+          ? utils.company.getTimeline.invalidate(entityId)
+          : utils.deal.getTimeline.invalidate(entityId),
+    ]);
 
   const create = trpc.task.create.useMutation({
     onSuccess: async () => {
       setTitle("");
-      await utils.task.listForEntity.invalidate({ entityType: "PERSON", entityId: personId });
+      await refresh();
     },
   });
-  const toggle = trpc.task.toggleDone.useMutation({
-    onSuccess: () =>
-      utils.task.listForEntity.invalidate({ entityType: "PERSON", entityId: personId }),
-  });
+  const toggle = trpc.task.toggleDone.useMutation({ onSuccess: refresh });
 
   const openTasks = (tasks.data ?? []).filter((t) => !t.done);
   const doneTasks = (tasks.data ?? []).filter((t) => t.done);
@@ -33,35 +53,52 @@ export function TasksList({ personId }: { personId: string }) {
         onSubmit={(e) => {
           e.preventDefault();
           if (!title.trim()) return;
-          create.mutate({ title, personId });
+          create.mutate(
+            entityType === "PERSON"
+              ? { title, personId: entityId }
+              : { title, relatedEntityType: entityType, relatedEntityId: entityId }
+          );
         }}
       >
         <Input
           placeholder="Neue Aufgabe…"
+          aria-label="Neue Aufgabe"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <Button type="submit" size="icon" disabled={create.isPending}>
+        <Button
+          type="submit"
+          size="icon"
+          aria-label="Aufgabe hinzufügen"
+          disabled={create.isPending}
+        >
           <Plus className="size-4" />
         </Button>
       </form>
 
-      <ul className="space-y-1.5">
-        {openTasks.map((task) => (
-          <li key={task.id} className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={task.done}
-              onCheckedChange={(checked) =>
-                toggle.mutate({ id: task.id, done: Boolean(checked) })
-              }
-            />
-            <span>{task.title}</span>
-          </li>
-        ))}
-        {openTasks.length === 0 && (
-          <p className="text-sm text-muted-foreground">Keine offenen Aufgaben.</p>
-        )}
-      </ul>
+      {tasks.isLoading ? (
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-3/4" />
+          <Skeleton className="h-4 w-1/2" />
+        </div>
+      ) : openTasks.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Keine offenen Aufgaben.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {openTasks.map((task) => (
+            <li key={task.id} className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={task.done}
+                aria-label={`„${task.title}“ erledigt`}
+                onCheckedChange={(checked) =>
+                  toggle.mutate({ id: task.id, done: Boolean(checked) })
+                }
+              />
+              <span className="min-w-0 break-words">{task.title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {doneTasks.length > 0 && (
         <details className="text-sm text-muted-foreground">
@@ -71,11 +108,12 @@ export function TasksList({ personId }: { personId: string }) {
               <li key={task.id} className="flex items-center gap-2 line-through">
                 <Checkbox
                   checked={task.done}
+                  aria-label={`„${task.title}“ erledigt`}
                   onCheckedChange={(checked) =>
                     toggle.mutate({ id: task.id, done: Boolean(checked) })
                   }
                 />
-                <span>{task.title}</span>
+                <span className="min-w-0 break-words">{task.title}</span>
               </li>
             ))}
           </ul>

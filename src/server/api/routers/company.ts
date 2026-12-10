@@ -8,6 +8,7 @@ import {
   resolveCustomFieldValuesByKey,
   writeCustomFieldValues,
 } from "@/server/customFields/upsertByKey";
+import { getEntityTimeline } from "@/server/timeline/entityTimeline";
 
 const companyInput = z.object({
   name: z.string().min(1),
@@ -46,13 +47,21 @@ export const companyRouter = createTRPCRouter({
   getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const company = await ctx.db.company.findUnique({
       where: { id: input },
-      include: { people: true, deals: true },
+      include: {
+        people: { orderBy: [{ lastName: "asc" }, { firstName: "asc" }] },
+        deals: { orderBy: { updatedAt: "desc" } },
+      },
     });
     if (!company) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Firma nicht gefunden." });
     }
     return company;
   }),
+
+  /** Events + tasks linked to the company, newest first (see getEntityTimeline). */
+  getTimeline: crmProcedure
+    .input(z.string())
+    .query(({ ctx, input }) => getEntityTimeline(ctx.db, "COMPANY", input)),
 
   create: crmProcedure.input(companyInput).mutation(async ({ ctx, input }) => {
     const data = { ...toCompanyData(input), name: input.name };

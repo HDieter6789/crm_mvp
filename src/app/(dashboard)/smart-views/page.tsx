@@ -78,13 +78,13 @@ export default function SmartViewsPage() {
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
           <div className="space-y-1.5">
-            <Label>Name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Label htmlFor="smart-view-name">Name</Label>
+            <Input id="smart-view-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="space-y-1.5">
-            <Label>Entität</Label>
+            <Label htmlFor="smart-view-entity">Entität</Label>
             <Select value={entityType} onValueChange={(v) => setEntityType(v as typeof entityType)}>
-              <SelectTrigger>
+              <SelectTrigger id="smart-view-entity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -97,13 +97,13 @@ export default function SmartViewsPage() {
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>Feld</Label>
-            <Input value={field} onChange={(e) => setField(e.target.value)} />
+            <Label htmlFor="smart-view-field">Feld</Label>
+            <Input id="smart-view-field" value={field} onChange={(e) => setField(e.target.value)} />
           </div>
           <div className="space-y-1.5">
-            <Label>Operator</Label>
+            <Label htmlFor="smart-view-operator">Operator</Label>
             <Select value={operator} onValueChange={(v) => setOperator(v as typeof operator)}>
-              <SelectTrigger>
+              <SelectTrigger id="smart-view-operator">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -116,17 +116,18 @@ export default function SmartViewsPage() {
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>Wert</Label>
-            <Input value={value} onChange={(e) => setValue(e.target.value)} />
+            <Label htmlFor="smart-view-value">Wert</Label>
+            <Input id="smart-view-value" value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
           <div className="flex items-end gap-2">
             <div className="flex items-center gap-2">
               <Switch
+                id="smart-view-power-dialer"
                 checked={entityType === "PERSON" && isPowerDialerList}
                 onCheckedChange={setIsPowerDialerList}
                 disabled={entityType !== "PERSON"}
               />
-              <Label>Power-Dialer-Liste</Label>
+              <Label htmlFor="smart-view-power-dialer">Power-Dialer-Liste</Label>
             </div>
           </div>
           <div className="sm:col-span-2 lg:col-span-6">

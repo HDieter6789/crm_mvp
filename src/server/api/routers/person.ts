@@ -8,6 +8,7 @@ import {
   resolveCustomFieldValuesByKey,
   writeCustomFieldValues,
 } from "@/server/customFields/upsertByKey";
+import { getEntityTimeline } from "@/server/timeline/entityTimeline";
 
 const personInput = z.object({
   firstName: z.string().min(1),
@@ -76,78 +77,14 @@ export const personRouter = createTRPCRouter({
   }),
 
   /**
-   * Unified, newest-first activity timeline combining ActivityEvent + Call +
-   * Task for a person, normalized into one shape the UI can render
-   * type-specifically. Filtering by event type is done client-side (see
+   * Unified, newest-first activity timeline (ActivityEvent + Call + Task,
+   * see getEntityTimeline). Filtering by event type is done client-side (see
    * src/components/contacts/ActivityTimeline.tsx) since the dataset per
    * contact is small.
    */
-  getTimeline: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
-    const [events, calls, tasks] = await Promise.all([
-      ctx.db.activityEvent.findMany({
-        where: { entityType: "PERSON", entityId: input },
-        orderBy: { createdAt: "desc" },
-      }),
-      ctx.db.call.findMany({
-        where: { personId: input },
-        orderBy: { createdAt: "desc" },
-      }),
-      ctx.db.task.findMany({
-        where: {
-          OR: [
-            { personId: input },
-            { relatedEntityType: "PERSON", relatedEntityId: input },
-          ],
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
-
-    type TimelineItem = {
-      id: string;
-      kind: "ACTIVITY" | "CALL" | "TASK";
-      type: string;
-      createdAt: Date;
-      payload: unknown;
-    };
-
-    // call.create also writes a CALL ActivityEvent (for lead scoring) that
-    // points back via payload.callId — the Call row is the richer entry.
-    const callIds = new Set(calls.map((c) => c.id));
-    const isCallEcho = (payload: unknown) => {
-      const callId = (payload as { callId?: unknown } | null)?.callId;
-      return typeof callId === "string" && callIds.has(callId);
-    };
-
-    const timeline: TimelineItem[] = [
-      ...events
-        .filter((e) => !(e.type === "CALL" && isCallEcho(e.payload)))
-        .map((e) => ({
-          id: e.id,
-          kind: "ACTIVITY" as const,
-          type: e.type,
-          createdAt: e.createdAt,
-          payload: e.payload,
-        })),
-      ...calls.map((c) => ({
-        id: c.id,
-        kind: "CALL" as const,
-        type: "CALL",
-        createdAt: c.createdAt,
-        payload: c,
-      })),
-      ...tasks.map((t) => ({
-        id: t.id,
-        kind: "TASK" as const,
-        type: "TASK",
-        createdAt: t.createdAt,
-        payload: t,
-      })),
-    ];
-
-    timeline.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    return timeline;
-  }),
+  getTimeline: crmProcedure
+    .input(z.string())
+    .query(({ ctx, input }) => getEntityTimeline(ctx.db, "PERSON", input)),
 
   create: crmProcedure.input(personInput).mutation(async ({ ctx, input }) => {
     const data = toPersonData(input);
