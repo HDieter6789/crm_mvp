@@ -74,6 +74,11 @@ function createMockDb(seedPeople: { id: string; phone: string }[]) {
         sipgateCallLogs.set(args.data.sipgateId as string, row);
         return row;
       },
+      update: async (args: { where: { id: string }; data: Record<string, unknown> }) => {
+        const row = [...sipgateCallLogs.values()].find((r) => r.id === args.where.id);
+        if (!row) throw new Error(`mock: no SipgateCallLog ${args.where.id}`);
+        return Object.assign(row, args.data);
+      },
     },
     call: {
       create: async (args: { data: Record<string, unknown> }) => {
@@ -82,6 +87,8 @@ function createMockDb(seedPeople: { id: string; phone: string }[]) {
         return row;
       },
     },
+    // No rollback needed here: these fixtures never make a transaction fail.
+    $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(db),
   };
 
   return { db, sipgateCallLogs, calls };

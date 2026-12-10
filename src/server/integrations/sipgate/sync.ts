@@ -89,14 +89,22 @@ export interface SipgateSyncResult {
 
 /**
  * Pulls recent sipgate call history and mirrors it into the CRM:
- *  - every call-type entry gets an idempotent SipgateCallLog row (upsert on
- *    the unique sipgate `id`, so re-running this is always safe)
+ *  - every call-type entry gets exactly one SipgateCallLog row, keyed by the
+ *    unique sipgate `id`; entries that already have one are skipped and
+ *    counted as `alreadySynced`, so re-running this is always safe
  *  - entries whose counterpart number matches an existing Person.phone also
  *    get a mirrored `Call` row created, which makes them show up for free in
  *    that Person's existing activity timeline (personRouter.getTimeline
  *    already reads the Call table directly)
  *  - entries with no matching Person are still logged (personId left null)
  *    so they're visible as "unzugeordnete Anrufe" instead of silently lost
+ *
+ * Concurrent runs are safe (#62): per entry, the log and its mirrored Call
+ * are written in one interactive transaction, log first. The insert on the
+ * unique sipgateId serializes racing runs; the loser gets P2002, which rolls
+ * back its transaction (no Call is created) and counts as `alreadySynced`
+ * instead of failing the sync. `matchedToPerson` / `unmatched` only count
+ * entries this run actually wrote.
  *
  * `db` is typed as PrismaClient but accepts a structurally-compatible mock
  * in tests, matching the convention already used by
@@ -151,36 +159,63 @@ export async function syncSipgateHistory(
         ? "INCOMING"
         : "OUTGOING";
 
-    let mirroredCallId: string | null = null;
-    if (personId) {
-      const call = await db.call.create({
-        data: {
-          personId,
-          direction: incoming ? "INBOUND" : "OUTBOUND",
-          durationSeconds: entry.duration ?? 0,
-          voicemailLeft: false,
-          createdAt: new Date(entry.created),
-        },
+    try {
+      await db.$transaction(async (tx) => {
+        // Log first: its unique sipgateId is the lock. A concurrent sync that
+        // got here for the same entry blocks on this insert until we commit,
+        // then fails with P2002 — before it could create a Call.
+        const log = await tx.sipgateCallLog.create({
+          data: {
+            sipgateId: entry.id,
+            direction,
+            counterpartRaw,
+            counterpartE164,
+            startedAt: new Date(entry.created),
+            durationSeconds: entry.duration ?? 0,
+            personId,
+          },
+        });
+        if (!personId) return;
+        const call = await tx.call.create({
+          data: {
+            personId,
+            direction: incoming ? "INBOUND" : "OUTBOUND",
+            durationSeconds: entry.duration ?? 0,
+            voicemailLeft: false,
+            createdAt: new Date(entry.created),
+          },
+        });
+        await tx.sipgateCallLog.update({
+          where: { id: log.id },
+          data: { mirroredCallId: call.id },
+        });
       });
-      mirroredCallId = call.id;
-      result.matchedToPerson += 1;
-    } else {
-      result.unmatched += 1;
+    } catch (err) {
+      if (isSipgateIdConflict(err)) {
+        result.alreadySynced += 1;
+        continue;
+      }
+      throw err;
     }
 
-    await db.sipgateCallLog.create({
-      data: {
-        sipgateId: entry.id,
-        direction,
-        counterpartRaw,
-        counterpartE164,
-        startedAt: new Date(entry.created),
-        durationSeconds: entry.duration ?? 0,
-        personId,
-        mirroredCallId,
-      },
-    });
+    if (personId) result.matchedToPerson += 1;
+    else result.unmatched += 1;
   }
 
   return result;
+}
+
+/**
+ * Prisma P2002 on SipgateCallLog.sipgateId, i.e. a concurrent sync already
+ * wrote this entry. Duck-typed (like src/server/api/prismaErrors.ts) so it
+ * works with the fake errors used in unit tests. `meta.target` is the field
+ * list or, on some connectors, the constraint name.
+ */
+function isSipgateIdConflict(err: unknown): boolean {
+  if (!(err instanceof Error) || (err as { code?: unknown }).code !== "P2002") return false;
+  const target = (err as { meta?: { target?: unknown } }).meta?.target;
+  const targets = Array.isArray(target) ? target : [target];
+  return targets.some(
+    (t) => typeof t === "string" && (t === "sipgateId" || t.endsWith("_sipgateId_key"))
+  );
 }
