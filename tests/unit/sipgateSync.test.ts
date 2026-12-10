@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import type { SipgateHistoryEntry } from "../../src/server/integrations/sipgate/client";
-import { syncSipgateHistory } from "../../src/server/integrations/sipgate/sync";
+import {
+  DEFAULT_COUNTRY_CODE,
+  normalizePhoneNumber,
+  syncSipgateHistory,
+} from "../../src/server/integrations/sipgate/sync";
 
 // Run with: npm run test:unit
 // Fake Prisma client and stubbed global fetch — never touches the database
@@ -74,13 +78,16 @@ afterEach(() => {
   else process.env.SIPGATE_PAT_TOKEN = savedToken;
 });
 
-async function sync(items: SipgateHistoryEntry[]) {
+async function sync(
+  items: SipgateHistoryEntry[],
+  people: { id: string; phone: string }[] = [{ id: "person-1", phone: "+49 30 99999 0001" }]
+) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
     assert.ok(url.startsWith("https://api.sipgate.com/v2/history"), url);
     return Response.json({ items, totalCount: items.length });
   }) as typeof fetch;
-  const mock = createMockDb([{ id: "person-1", phone: "+49 30 99999 0001" }]);
+  const mock = createMockDb(people);
   const result = await syncSipgateHistory(mock.db);
   return { result, ...mock };
 }
@@ -163,5 +170,60 @@ describe("syncSipgateHistory — official sipgate enums (#60)", () => {
     assert.equal(logs.get(outgoing.id)?.direction, "OUTGOING");
     assert.equal(logs.get(outgoing.id)?.counterpartRaw, KNOWN);
     assert.equal(calls.at(-1)?.direction, "OUTBOUND");
+  });
+});
+
+describe("normalizePhoneNumber — E.164 for German numbers (#61)", () => {
+  const cases: [string, string][] = [
+    ["+49 30 99999 0002", "+4930999990002"],
+    ["030/99999 0002", "+4930999990002"],
+    ["(030) 123-4567", "+49301234567"],
+    ["0049 (30) 99999-0003", "+4930999990003"],
+    ["+49 (0)30 123", "+4930123"],
+    ["0049 (0)30 123", "+4930123"],
+    ["  +49-171-1234567  ", "+491711234567"],
+    ["12345", "12345"],
+    ["", ""],
+    ["   ", ""],
+    ["anonymous", ""],
+  ];
+  for (const [raw, expected] of cases) {
+    it(`${JSON.stringify(raw)} → ${JSON.stringify(expected)}`, () => {
+      assert.equal(normalizePhoneNumber(raw), expected);
+    });
+  }
+
+  it("null / undefined → empty string, no crash", () => {
+    assert.equal(normalizePhoneNumber(null), "");
+    assert.equal(normalizePhoneNumber(undefined), "");
+  });
+
+  it("national numbers use DEFAULT_COUNTRY_CODE or the given country", () => {
+    assert.equal(DEFAULT_COUNTRY_CODE, "49");
+    assert.equal(normalizePhoneNumber("01 234 5678", "43"), "+4312345678");
+    assert.equal(normalizePhoneNumber("01 234 5678", "+43"), "+4312345678");
+    // International numbers ignore the country parameter.
+    assert.equal(normalizePhoneNumber("+49 30 123", "43"), "+4930123");
+  });
+});
+
+describe("syncSipgateHistory — national / 00 formats match E.164 sources (#61)", () => {
+  it('"030/…" and "0049 (30) …" persons match "+4930…" sipgate sources', async () => {
+    const zero = entry({ source: "+4930999990002" });
+    const doubleZero = entry({ source: "+4930999990003" });
+    const { result, logs, calls } = await sync(
+      [zero, doubleZero],
+      [
+        { id: "person-zero", phone: "030/99999 0002" },
+        { id: "person-double-zero", phone: "0049 (30) 99999-0003" },
+      ]
+    );
+
+    assert.equal(result.matchedToPerson, 2);
+    assert.equal(result.unmatched, 0);
+    assert.equal(logs.get(zero.id)?.personId, "person-zero");
+    assert.equal(logs.get(zero.id)?.counterpartE164, "+4930999990002");
+    assert.equal(logs.get(doubleZero.id)?.personId, "person-double-zero");
+    assert.equal(calls.length, 2);
   });
 });

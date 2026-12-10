@@ -46,9 +46,12 @@ function testNormalizePhoneNumber() {
   );
   assert(
     "strips dashes and parens",
-    normalizePhoneNumber("(030) 123-4567") === "0301234567"
+    normalizePhoneNumber("(030) 123-4567") === "+49301234567"
   );
   assert("keeps leading plus only", normalizePhoneNumber("+4930 1234567") === "+49301234567");
+  assert("00 prefix → +", normalizePhoneNumber("0049 30 1234567") === "+49301234567");
+  assert("drops (0) trunk zero", normalizePhoneNumber("+49 (0)30 1234567") === "+49301234567");
+  assert("extension left as digits", normalizePhoneNumber("12345") === "12345");
   assert("empty stays empty", normalizePhoneNumber("") === "");
 }
 

@@ -1,21 +1,44 @@
 import type { PrismaClient } from "@prisma/client";
 import { fetchSipgateHistory, type SipgateHistoryEntry } from "./client";
 
+/** Country calling code assumed for national numbers ("030 …" → "+4930 …"). */
+export const DEFAULT_COUNTRY_CODE = "49";
+
 /**
- * Normalizes a phone number for comparison purposes: keeps a leading "+"
- * and strips everything that isn't a digit. This is intentionally simple
- * (no libphonenumber) — good enough to match "+49 30 1234567",
- * "0049301234567" and "030 1234567"-style variants that share the same
- * digit tail, but it is NOT full E.164 normalization. Documented limitation,
- * not a hidden one: numbers without a country code won't match a
- * stored number that has one, and vice versa, unless their digit tails
- * happen to align.
+ * Normalizes a phone number to E.164 for comparison purposes, without
+ * libphonenumber:
+ *  - "+49 30 1234567"  → "+49301234567" (leading "+": keep it, digits only)
+ *  - "0049 30 1234567" → "+49301234567" (international "00" prefix → "+")
+ *  - "030/123 4567"    → "+49301234567" (national trunk "0" → "+" + country code)
+ *  - "+49 (0)30 123"   → "+4930123"     (the "(0)" trunk zero after the
+ *    country code is dropped)
+ *  - anything else ("12345" extensions, "anonymous", …) → just its digits,
+ *    no country code is guessed
+ *  - empty / no digits / null / undefined → ""
+ * `countryCode` (default DEFAULT_COUNTRY_CODE) is the country assumed for
+ * national numbers; non-digits in it ("+49") are ignored. It does not
+ * validate number lengths or area codes.
  */
-export function normalizePhoneNumber(raw: string): string {
-  const trimmed = raw.trim();
-  const hasPlus = trimmed.startsWith("+");
+export function normalizePhoneNumber(
+  raw: string | null | undefined,
+  countryCode: string = DEFAULT_COUNTRY_CODE
+): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
   const digits = trimmed.replace(/\D/g, "");
-  return (hasPlus ? "+" : "") + digits;
+  if (!digits) return "";
+
+  // Digits of the international form with an optional "(0)" trunk zero removed.
+  const international = () => trimmed.replace(/\(\s*0\s*\)/g, "").replace(/\D/g, "");
+
+  if (trimmed.startsWith("+") || digits.startsWith("00")) {
+    const rest = trimmed.startsWith("+") ? international() : international().slice(2);
+    return rest ? "+" + rest : digits;
+  }
+  if (digits.startsWith("0")) {
+    const rest = digits.slice(1);
+    return rest ? "+" + countryCode.replace(/\D/g, "") + rest : digits;
+  }
+  return digits;
 }
 
 /** Upper-cases an enum value from sipgate; official values are upper-case, legacy fixtures lower-case. */
