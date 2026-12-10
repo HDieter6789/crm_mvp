@@ -6,6 +6,7 @@ import {
   DEFAULT_COUNTRY_CODE,
   normalizePhoneNumber,
   syncSipgateHistory,
+  type SipgateSyncResult,
 } from "../../src/server/integrations/sipgate/sync";
 
 // Run with: npm run test:unit
@@ -16,26 +17,74 @@ import {
 const KNOWN = "+4930999990001";
 const OWN = "+4930999990000";
 
-function createMockDb(people: { id: string; phone: string }[]) {
+/** Shaped like Prisma's PrismaClientKnownRequestError for a unique violation. */
+function uniqueViolation(field: string) {
+  return Object.assign(new Error(`Unique constraint failed on the fields: (\`${field}\`)`), {
+    name: "PrismaClientKnownRequestError",
+    code: "P2002",
+    meta: { modelName: "SipgateCallLog", target: [field] },
+  });
+}
+
+/**
+ * In-memory db. sipgateCallLog.create enforces the unique sipgateId like
+ * Postgres (P2002), and $transaction rolls back the rows written inside a
+ * failed transaction. `afterFindUnique` runs after each lookup so tests can
+ * interleave concurrent syncs.
+ */
+function createMockDb(
+  people: { id: string; phone: string }[],
+  hooks: { afterFindUnique?: (sipgateId: string) => Promise<void> } = {}
+) {
   const logs = new Map<string, Record<string, unknown>>();
   const calls: Record<string, unknown>[] = [];
+  let nextId = 0;
+
+  function client(written?: { logs: string[]; calls: Record<string, unknown>[] }) {
+    return {
+      person: { findMany: async () => people },
+      sipgateCallLog: {
+        findUnique: async (args: { where: { sipgateId: string } }) => {
+          const row = logs.get(args.where.sipgateId) ?? null;
+          await hooks.afterFindUnique?.(args.where.sipgateId);
+          return row;
+        },
+        create: async (args: { data: Record<string, unknown> }) => {
+          const sipgateId = args.data.sipgateId as string;
+          if (logs.has(sipgateId)) throw uniqueViolation("sipgateId");
+          const row = { id: `log-${nextId++}`, ...args.data };
+          logs.set(sipgateId, row);
+          written?.logs.push(sipgateId);
+          return row;
+        },
+        update: async (args: { where: { id: string }; data: Record<string, unknown> }) => {
+          const row = [...logs.values()].find((r) => r.id === args.where.id);
+          if (!row) throw new Error(`mock: no SipgateCallLog ${args.where.id}`);
+          return Object.assign(row, args.data);
+        },
+      },
+      call: {
+        create: async (args: { data: Record<string, unknown> }) => {
+          const row = { id: `call-${nextId++}`, ...args.data };
+          calls.push(row);
+          written?.calls.push(row);
+          return row;
+        },
+      },
+    };
+  }
+
   const db = {
-    person: { findMany: async () => people },
-    sipgateCallLog: {
-      findUnique: async (args: { where: { sipgateId: string } }) =>
-        logs.get(args.where.sipgateId) ?? null,
-      create: async (args: { data: Record<string, unknown> }) => {
-        const row = { id: `log-${logs.size}`, ...args.data };
-        logs.set(args.data.sipgateId as string, row);
-        return row;
-      },
-    },
-    call: {
-      create: async (args: { data: Record<string, unknown> }) => {
-        const row = { id: `call-${calls.length}`, ...args.data };
-        calls.push(row);
-        return row;
-      },
+    ...client(),
+    $transaction: async <T>(fn: (tx: ReturnType<typeof client>) => Promise<T>) => {
+      const written = { logs: [] as string[], calls: [] as Record<string, unknown>[] };
+      try {
+        return await fn(client(written));
+      } catch (err) {
+        for (const id of written.logs) logs.delete(id);
+        for (const c of written.calls) calls.splice(calls.indexOf(c), 1);
+        throw err;
+      }
     },
   };
   return { db: db as unknown as PrismaClient, logs, calls };
@@ -78,15 +127,19 @@ afterEach(() => {
   else process.env.SIPGATE_PAT_TOKEN = savedToken;
 });
 
-async function sync(
-  items: SipgateHistoryEntry[],
-  people: { id: string; phone: string }[] = [{ id: "person-1", phone: "+49 30 99999 0001" }]
-) {
+function stubHistory(items: SipgateHistoryEntry[]) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
     assert.ok(url.startsWith("https://api.sipgate.com/v2/history"), url);
     return Response.json({ items, totalCount: items.length });
   }) as typeof fetch;
+}
+
+async function sync(
+  items: SipgateHistoryEntry[],
+  people: { id: string; phone: string }[] = [{ id: "person-1", phone: "+49 30 99999 0001" }]
+) {
+  stubHistory(items);
   const mock = createMockDb(people);
   const result = await syncSipgateHistory(mock.db);
   return { result, ...mock };
@@ -225,5 +278,51 @@ describe("syncSipgateHistory — national / 00 formats match E.164 sources (#61)
     assert.equal(logs.get(zero.id)?.counterpartE164, "+4930999990002");
     assert.equal(logs.get(doubleZero.id)?.personId, "person-double-zero");
     assert.equal(calls.length, 2);
+  });
+});
+
+describe("syncSipgateHistory — parallel syncs (#62)", () => {
+  it("two concurrent runs: no error, one log and one Call per entry, correct counters", async () => {
+    const items = [
+      entry({}),
+      entry({}),
+      entry({ source: "+4930999990099" }), // no matching Person
+    ];
+    stubHistory(items);
+
+    // Both runs must finish the "already synced?" lookup of the first entry
+    // before either may write — the interleaving that triggers the race.
+    let arrived = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((r) => (release = r));
+    const { db, logs, calls } = createMockDb([{ id: "person-1", phone: KNOWN }], {
+      afterFindUnique: async (sipgateId) => {
+        if (sipgateId !== items[0].id) return;
+        arrived += 1;
+        if (arrived >= 2) release();
+        await barrier;
+      },
+    });
+
+    const outcome = await Promise.allSettled([syncSipgateHistory(db), syncSipgateHistory(db)]);
+
+    const errors = outcome.filter((o) => o.status === "rejected").map((o) => String(o.reason));
+    assert.deepEqual(errors, [], "no sync run may fail");
+    assert.equal(arrived, 2);
+    assert.equal(logs.size, 3);
+    assert.equal(calls.length, 2, "one mirrored Call per matched entry, no orphans");
+    const mirrored = [...logs.values()].map((l) => l.mirroredCallId).filter(Boolean);
+    assert.deepEqual(
+      mirrored.sort(),
+      calls.map((c) => c.id).sort(),
+      "every Call is referenced by exactly one log"
+    );
+    assert.equal(logs.get(items[2].id)?.mirroredCallId ?? null, null);
+
+    const results = outcome.map((o) => (o as PromiseFulfilledResult<SipgateSyncResult>).value);
+    const total = (key: keyof SipgateSyncResult) => results.reduce((n, r) => n + r[key], 0);
+    assert.equal(total("matchedToPerson"), 2);
+    assert.equal(total("unmatched"), 1);
+    assert.equal(total("alreadySynced"), 3);
   });
 });

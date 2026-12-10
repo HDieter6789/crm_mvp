@@ -444,11 +444,10 @@ test.describe("c) Idempotenz", () => {
 
 test.describe("d) Parallele Syncs", () => {
   test("Promise.all([sync, sync]) → kein Fehler, keine Duplikate", async () => {
-    // Bug #62 (B-2): findUnique-then-create is not atomic; both runs see "not
-    // synced", both create a mirrored Call, the second log insert hits the
-    // sipgateId unique constraint (P2002) and the whole sync throws, leaving
-    // an orphan Call behind.
-    test.fail(true, "Bug #62 (B-2): Race in syncSipgateHistory (P2002 + verwaister Call)");
+    // Regression for Bug #62 (B-2): findUnique-then-create was not atomic;
+    // both runs saw "not synced", both created a mirrored Call, the second
+    // log insert hit the sipgateId unique constraint (P2002) and the whole
+    // sync threw, leaving an orphan Call behind.
     const entries = Array.from({ length: 5 }, () => entry({ source: persons.plus.source }));
     const restore = stubHistory(entries);
     let outcome: PromiseSettledResult<unknown>[] = [];
