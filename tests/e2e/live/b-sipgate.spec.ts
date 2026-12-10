@@ -377,17 +377,16 @@ test.describe("a) Zuordnung Telefonnummer → Person", () => {
     expect(await logsFor(Object.values(matchIds))).toHaveLength(4);
   });
 
-  const cases: [keyof typeof persons, string, boolean][] = [
-    ["plus", "+49 30 …", false],
-    // Bug: normalizePhoneNumber keeps the national trunk prefix "0" / the
-    // international prefix "00" — "03099999…" / "004930…" never equal "+4930…".
-    ["zero", "030/…", true],
-    ["doubleZero", "0049 (30) …-…", true],
-    ["mobile", "+49-171-…", false],
+  // "zero"/"doubleZero" covered Bug #61 (B-1), now fixed: normalizePhoneNumber
+  // maps the national trunk "0" and the international "00" prefix to "+49…" (E.164).
+  const cases: [keyof typeof persons, string][] = [
+    ["plus", "+49 30 …"],
+    ["zero", "030/…"],
+    ["doubleZero", "0049 (30) …-…"],
+    ["mobile", "+49-171-…"],
   ];
-  for (const [key, label, knownBug] of cases) {
+  for (const [key, label] of cases) {
     test(`Format "${label}" wird der Person zugeordnet`, async () => {
-      test.fail(knownBug, "Bug #61 (B-1): 0…/0049… werden nicht auf +49… normalisiert (sync.ts normalizePhoneNumber)");
       expect(matchResult, "matching sync ran").toBeDefined();
       const [log] = await logsFor([matchIds[key]]);
       expect(log?.personId).toBe(persons[key].id);
@@ -637,9 +636,9 @@ test.describe("h) Fehlerfälle", () => {
   });
 
   test("fehlerhafte Einträge (created ungültig, source fehlt) brechen den Sync nicht ab", async () => {
-    // Bug #66 (B-6): new Date("kaputt") → Prisma rejects the Invalid Date, a
-    // missing source crashes normalizePhoneNumber (undefined.trim()) — one
-    // bad item aborts the whole run, all later items stay unsynced.
+    // Bug #66 (B-6): new Date("kaputt") → Prisma rejects the Invalid Date —
+    // one bad item aborts the whole run, all later items stay unsynced.
+    // (A missing source no longer crashes normalizePhoneNumber since #61.)
     test.fail(true, "Bug #66 (B-6): ein defekter History-Eintrag bricht den gesamten Sync ab");
     const runs = [
       { label: "created ungültig", bad: entry({ source: numbers.e164(8), created: "kaputt" }) },
