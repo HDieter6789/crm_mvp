@@ -49,6 +49,16 @@ describe("formatTrpcError", () => {
     assert.doesNotMatch(text, /"code"|\[/);
   });
 
+  it("formats number limits with German digit grouping (#89 deal amount limit)", () => {
+    const schema = z.object({ amount: z.number().nonnegative().max(1e12) });
+    assert.equal(formatTrpcError(trpcErrorFor(schema, { amount: 1e308 })), "Betrag: muss ≤ 1.000.000.000.000 sein");
+    assert.equal(formatTrpcError(trpcErrorFor(schema, { amount: 1e12 + 0.5 })), "Betrag: muss ≤ 1.000.000.000.000 sein");
+    assert.equal(
+      formatTrpcError(trpcErrorFor(z.object({ amount: z.number().gt(0.5) }), { amount: 0 })),
+      "Betrag: muss > 0,5 sein"
+    );
+  });
+
   it("does not repeat the field name when the schema message already names it", () => {
     const schema = z.object({ fieldKey: z.string().regex(/^[a-z]+$/, "fieldKey muss klein geschrieben sein.") });
     assert.equal(formatTrpcError(trpcErrorFor(schema, { fieldKey: "1-X" })), "fieldKey muss klein geschrieben sein.");
