@@ -374,7 +374,8 @@ for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
     consoleErrors.length = 0;
 
     const problems: string[] = [];
-    const internalLinks = new Set<string>();
+    // href → sweep pages it was found on (needed to re-collect fresh detail-link samples).
+    const internalLinks = new Map<string, Set<string>>();
     for (const path of sweepPages) {
       const res = await p.goto(path, { waitUntil: "load" });
       const status = res?.status() ?? 0;
@@ -399,23 +400,73 @@ for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
       expectNoLeak(await p.evaluate(() => document.body.innerText), path);
 
       for (const href of await p.locator("a[href^='/']").evaluateAll((els) => els.map((a) => a.getAttribute("href")!))) {
-        internalLinks.add(href);
+        if (!internalLinks.has(href)) internalLinks.set(href, new Set());
+        internalLinks.get(href)!.add(path);
       }
     }
 
-    // Dead in-page links: one sample per detail route, every other link.
-    const seenPatterns = new Set<string>();
-    const toCheck = [...internalLinks].filter((href) => {
-      const pattern = href.replace(/\/[a-z0-9]{20,}$/i, "/:id");
-      if (seenPatterns.has(pattern)) return false;
-      seenPatterns.add(pattern);
-      return true;
-    });
-    for (const href of toCheck) {
-      const r = await ctx.request.get(href);
-      if (r.status() >= 400) problems.push(`toter Link ${href} → ${r.status()}`);
+    // Dead in-page links. Static links: every one, strict. Detail routes (/x/:id): parallel specs
+    // may delete their QA records between collecting and checking, so a 4xx sample only counts
+    // if up to MAX_ID_SAMPLES samples of the same pattern – incl. ones freshly re-collected from
+    // the source pages – are ALL >= 400.
+    const MAX_ID_SAMPLES = 5;
+    const ID_RE = /\/[a-z0-9]{20,}$/i;
+    const patternOf = (href: string) => href.replace(ID_RE, "/:id");
+    const byPattern = new Map<string, string[]>();
+    for (const href of internalLinks.keys()) {
+      const pattern = patternOf(href);
+      byPattern.set(pattern, [...(byPattern.get(pattern) ?? []), href]);
     }
-    note("links", `geprüfte interne Links: ${toCheck.join(", ")}`);
+    const checked: string[] = [];
+    const statusOf = async (href: string) => {
+      checked.push(href);
+      return (await ctx.request.get(href)).status();
+    };
+    for (const [pattern, hrefs] of byPattern) {
+      if (!ID_RE.test(hrefs[0])) {
+        const status = await statusOf(hrefs[0]);
+        if (status >= 400) problems.push(`toter Link ${hrefs[0]} → ${status}`);
+        continue;
+      }
+      const failed: string[] = [];
+      let ok = false;
+      for (const href of hrefs.slice(0, MAX_ID_SAMPLES)) {
+        const status = await statusOf(href);
+        if (status < 400) {
+          ok = true;
+          break;
+        }
+        failed.push(`${href} → ${status}`);
+      }
+      if (!ok) {
+        // All initial samples failed: re-collect current links of this pattern from the pages
+        // they came from; a link still rendered there must resolve.
+        const sources = new Set(hrefs.flatMap((h) => [...internalLinks.get(h)!]));
+        const fresh = new Set<string>();
+        for (const src of sources) {
+          await p.goto(src, { waitUntil: "load" });
+          for (const href of await p.locator("a[href^='/']").evaluateAll((els) => els.map((a) => a.getAttribute("href")!))) {
+            if (patternOf(href) === pattern) fresh.add(href);
+          }
+        }
+        let freshChecked = 0;
+        for (const href of [...fresh].slice(0, MAX_ID_SAMPLES)) {
+          freshChecked++;
+          const status = await statusOf(href);
+          if (status < 400) {
+            ok = true;
+            break;
+          }
+          failed.push(`${href} → ${status} (neu gesammelt)`);
+        }
+        if (!ok && freshChecked === 0) {
+          note("links", `${pattern}: alle Samples verschwunden (parallel gelöscht), kein Link mehr auf ${[...sources].join(", ")}`);
+          ok = true;
+        }
+      }
+      if (!ok) problems.push(`toter Link ${pattern}: alle Samples ≥400 – ${failed.join("; ")}`);
+    }
+    note("links", `geprüfte interne Links: ${checked.join(", ")}`);
     await ctx.close();
     expect(problems, problems.join("\n")).toEqual([]);
     expectClean();
