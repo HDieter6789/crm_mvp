@@ -7,6 +7,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Users, Building2, KanbanSquare, Trophy, CheckSquare } from "lucide-react";
+import { DEAL_AMOUNT_MAX_LABEL } from "@/lib/dealAmount";
 
 function formatCurrency(amount: number) {
   return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(
@@ -19,7 +20,9 @@ export default async function DashboardPage() {
   const stats = await api.dashboard.stats();
   const recentActivity = await api.dashboard.recentActivity();
 
-  const cards = [
+  const excluded = stats.wonDealsExcludedCount;
+
+  const cards: { label: string; value: string | number; icon: typeof Users; hint?: string }[] = [
     { label: "Kontakte", value: stats.peopleCount, icon: Users },
     { label: "Firmen", value: stats.companyCount, icon: Building2 },
     { label: "Offene Deals", value: stats.openDealsCount, icon: KanbanSquare },
@@ -27,6 +30,11 @@ export default async function DashboardPage() {
       label: "Gewonnen (Summe)",
       value: formatCurrency(stats.wonDealsAmount),
       icon: Trophy,
+      // Legacy deals above the amount limit are left out of the sum (#89).
+      hint:
+        excluded > 0
+          ? `Ohne ${excluded} Deal${excluded === 1 ? "" : "s"} außerhalb 0 bis ${DEAL_AMOUNT_MAX_LABEL} €`
+          : undefined,
     },
     { label: "Offene Aufgaben", value: stats.openTasks, icon: CheckSquare },
   ];
@@ -49,6 +57,7 @@ export default async function DashboardPage() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-semibold">{c.value}</div>
+              {c.hint && <p className="mt-1 text-xs text-muted-foreground">{c.hint}</p>}
             </CardContent>
           </Card>
         ))}

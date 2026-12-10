@@ -40,6 +40,7 @@ import {
   STAGE_LABELS,
   formatCurrency,
 } from "@/components/deals/stages";
+import { DEAL_AMOUNT_MAX, DEAL_AMOUNT_MAX_LABEL } from "@/lib/dealAmount";
 
 const NONE = "__none__";
 
@@ -95,9 +96,16 @@ function DealCreateDialog() {
             <Input
               id="deal-amount"
               type="number"
+              min={0}
+              max={DEAL_AMOUNT_MAX}
+              step="any"
+              aria-describedby="deal-amount-hint"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />
+            <p id="deal-amount-hint" className="text-xs text-muted-foreground">
+              0 bis {DEAL_AMOUNT_MAX_LABEL} €
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="deal-stage">Stage</Label>

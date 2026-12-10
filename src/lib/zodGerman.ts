@@ -29,10 +29,17 @@ const FORMAT_LABELS: Record<string, string> = {
   date: "kein gültiges Datum",
 };
 
+const NUMBER_FORMAT = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 20 });
+
+/** German digit grouping, e.g. 1e12 → "1.000.000.000.000" (#89). */
+function num(n: number | bigint): string {
+  return typeof n === "number" && !Number.isFinite(n) ? String(n) : NUMBER_FORMAT.format(n);
+}
+
 function size(origin: string, n: number | bigint): string {
   if (origin === "string") return `${n} Zeichen`;
   if (origin === "array" || origin === "set") return `${n} ${n === 1 ? "Eintrag" : "Einträge"}`;
-  return String(n);
+  return num(n);
 }
 
 export function germanZodMessage(issue: Issue): string | undefined {
@@ -46,14 +53,14 @@ export function germanZodMessage(issue: Issue): string | undefined {
       if (origin === "string" || origin === "array" || origin === "set") {
         return `muss mindestens ${size(origin, minimum)} haben`;
       }
-      return `muss ${inclusive ? "≥" : ">"} ${minimum} sein`;
+      return `muss ${inclusive ? "≥" : ">"} ${num(minimum)} sein`;
     }
     case "too_big": {
       const { origin, maximum, inclusive } = issue;
       if (origin === "string" || origin === "array" || origin === "set") {
         return `darf höchstens ${size(origin, maximum)} haben`;
       }
-      return `muss ${inclusive ? "≤" : "<"} ${maximum} sein`;
+      return `muss ${inclusive ? "≤" : "<"} ${num(maximum)} sein`;
     }
     case "invalid_format":
       return `ist ${FORMAT_LABELS[issue.format] ?? "ungültig formatiert"}`;
@@ -62,7 +69,7 @@ export function germanZodMessage(issue: Issue): string | undefined {
         ? `muss ${JSON.stringify(issue.values[0])} sein`
         : `muss einer der Werte ${issue.values.map(String).join(", ")} sein`;
     case "not_multiple_of":
-      return `muss ein Vielfaches von ${issue.divisor} sein`;
+      return `muss ein Vielfaches von ${num(issue.divisor)} sein`;
     case "unrecognized_keys":
       return `unbekannte Felder: ${issue.keys.join(", ")}`;
     case "invalid_union":

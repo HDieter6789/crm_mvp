@@ -13,6 +13,7 @@ import {
 import { loadCustomFieldValuesByKey } from "@/server/customFields/loadByKey";
 import { clearable, definedOnly } from "../clearable";
 import { getEntityTimeline } from "@/server/timeline/entityTimeline";
+import { DEAL_AMOUNT_MAX } from "@/lib/dealAmount";
 
 const dealStageSchema = z.enum([
   "LEAD",
@@ -25,7 +26,9 @@ const dealStageSchema = z.enum([
 
 const dealFields = z.object({
   title: z.string().min(1),
-  amount: z.number().nonnegative(),
+  // Upper bound so SUM(amount) can't overflow float8 (#89); message from the
+  // German error map: "Betrag: muss ≤ 1.000.000.000.000 sein".
+  amount: z.number().nonnegative().max(DEAL_AMOUNT_MAX),
   stage: dealStageSchema,
   // Optional relations: undefined = unchanged, "" / null = clear (see clearable).
   companyId: z.string().nullish(),
