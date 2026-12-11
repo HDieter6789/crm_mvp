@@ -59,7 +59,14 @@ export const personRouter = createTRPCRouter({
   getById: crmProcedure.input(z.string()).query(async ({ ctx, input }) => {
     const person = await ctx.db.person.findUnique({
       where: { id: input },
-      include: { company: true },
+      include: {
+        company: true,
+        // Deals linked via Deal.personId (#107) – only what the detail page renders.
+        deals: {
+          select: { id: true, title: true, amount: true, stage: true, createdAt: true },
+          orderBy: { createdAt: "desc" },
+        },
+      },
     });
     if (!person) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Kontakt nicht gefunden." });

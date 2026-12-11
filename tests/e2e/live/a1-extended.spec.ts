@@ -767,9 +767,6 @@ test("Firmen-Detailseite listet alle zugeordneten Personen und Deals vollständi
 });
 
 test("Personen-Detailseite zeigt die Deals der Person", async () => {
-  // BUG (#107): /contacts/[id] hat keinen Deals-Bereich – person.getById lädt keine Deals,
-  // es gibt keinen Link Person → Deal (Firma → Deal und Deal → Person existieren).
-  test.fail();
   await page.goto(`/contacts/${person1.id}`);
   await expect(h1()).toHaveText(`${person1.firstName} ${person1.lastName}`);
   await expect(main().getByRole("link", { name: deal1.title, exact: true })).toBeVisible({ timeout: 5_000 });
