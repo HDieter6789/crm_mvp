@@ -697,7 +697,7 @@ test("Neuer Deal direkt als 'Gewonnen' (UI) → Spalte Gewonnen, Detailseite", a
 });
 
 test("Deal direkt als 'Gewonnen' angelegt → closedAt + ERP-Export wie beim Stage-Wechsel", async () => {
-  // BUG: deal.create kennt keinen CLOSED_WON-Pfad – closedAt bleibt leer, kein ERP-Export
+  // BUG (#106): deal.create kennt keinen CLOSED_WON-Pfad – closedAt bleibt leer, kein ERP-Export
   // (und keine STATUS_CHANGED-Workflows). Seit #76 bietet der Dialog die Stage "Gewonnen" an.
   test.fail();
   await expect
@@ -754,7 +754,7 @@ test("Firmen-Detailseite listet alle zugeordneten Personen und Deals vollständi
 });
 
 test("Personen-Detailseite zeigt die Deals der Person", async () => {
-  // BUG: /contacts/[id] hat keinen Deals-Bereich – person.getById lädt keine Deals,
+  // BUG (#107): /contacts/[id] hat keinen Deals-Bereich – person.getById lädt keine Deals,
   // es gibt keinen Link Person → Deal (Firma → Deal und Deal → Person existieren).
   test.fail();
   await page.goto(`/contacts/${person1.id}`);
