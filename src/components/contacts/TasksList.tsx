@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Plus } from "lucide-react";
+import { TaskDue } from "@/components/tasks/TaskDue";
 import type { CrmEntityType } from "@prisma/client";
 
 /**
@@ -28,6 +29,7 @@ export function TasksList({
   const refresh = () =>
     Promise.all([
       utils.task.listForEntity.invalidate({ entityType, entityId }),
+      utils.task.list.invalidate(),
       entityType === "PERSON"
         ? utils.person.getTimeline.invalidate(entityId)
         : entityType === "COMPANY"
@@ -86,15 +88,19 @@ export function TasksList({
       ) : (
         <ul className="space-y-1.5">
           {openTasks.map((task) => (
-            <li key={task.id} className="flex items-center gap-2 text-sm">
+            <li key={task.id} className="flex items-start gap-2 text-sm">
               <Checkbox
+                className="mt-0.5"
                 checked={task.done}
                 aria-label={`„${task.title}“ erledigt`}
                 onCheckedChange={(checked) =>
                   toggle.mutate({ id: task.id, done: Boolean(checked) })
                 }
               />
-              <span className="min-w-0 break-words">{task.title}</span>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="min-w-0 break-words">{task.title}</span>
+                <TaskDue task={task} />
+              </div>
             </li>
           ))}
         </ul>

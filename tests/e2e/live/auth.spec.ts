@@ -29,6 +29,7 @@ const PROTECTED_QUERIES: { path: string; input?: unknown }[] = [
   { path: "smartView.list" },
   { path: "smartView.getResults", input: DUMMY_ID },
   { path: "task.listForEntity", input: DUMMY_ENTITY },
+  { path: "task.list", input: { filter: "all" } },
   { path: "validationRule.list" },
   { path: "workflow.list" },
 ];
@@ -37,6 +38,7 @@ const APP_PAGES = [
   "/dashboard",
   "/contacts",
   "/deals",
+  "/tasks",
   "/sequences",
   "/workflows",
   "/smart-views",

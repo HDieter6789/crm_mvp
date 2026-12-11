@@ -36,6 +36,7 @@ export const config = {
     "/dashboard/:path*",
     "/contacts/:path*",
     "/deals/:path*",
+    "/tasks/:path*",
     "/sequences/:path*",
     "/workflows/:path*",
     "/smart-views/:path*",

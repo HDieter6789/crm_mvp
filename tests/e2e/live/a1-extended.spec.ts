@@ -104,8 +104,8 @@ function track(p: Page) {
   p.on("console", (msg) => {
     if (msg.type() !== "error") return;
     const text = msg.text();
-    // Chrome logs every non-2xx fetch as a console error (e.g. /tasks 404
-    // below); 5xx are caught by the response listener.
+    // Chrome logs every non-2xx fetch as a console error; 5xx are caught
+    // by the response listener.
     if (/Failed to load resource: the server responded with a status of 4\d\d/.test(text)) return;
     consoleErrors.push(`${p.url()}: ${text}`);
   });
@@ -164,6 +164,19 @@ async function choose(trigger: Locator, option: string) {
   await trigger.click();
   await page.getByRole("option", { name: option, exact: true }).click();
   await expect(trigger).toContainText(option);
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Due date of one of our tasks as the UI shows it (dd.mm.yyyy, Berlin time). */
+async function dueDateDe(title: string) {
+  const task = await db.task.findFirst({ where: { title } });
+  return new Intl.DateTimeFormat("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "Europe/Berlin",
+  }).format(task!.dueDate!);
 }
 
 async function personByEmail(mail: string) {
@@ -853,25 +866,116 @@ test("Aufgaben mit Fälligkeit Vergangenheit/Zukunft (tRPC) → am Deal sichtbar
 
   await page.goto(`/deals/${deal1.id}`);
   const openList = cardTitled("Offene Aufgaben").locator("ul").first();
-  await expect(openList.getByRole("listitem").filter({ hasText: PREFIX })).toHaveText([tasks.past, tasks.future]);
+  // Items also carry the due date (#78), so match the order by title.
+  await expect(openList.getByRole("listitem").filter({ hasText: PREFIX })).toHaveText([
+    new RegExp(`^${escapeRegExp(tasks.past)}`),
+    new RegExp(`^${escapeRegExp(tasks.future)}`),
+  ]);
 });
 
 test("Fälligkeit und Überfällig-Markierung werden an der Aufgabe angezeigt", async () => {
-  // Known missing feature #13 ("kein Fälligkeitsdatum in der UI") / #78 ("überfällig"):
-  // TasksList renders only checkbox + title.
-  test.fail();
   await page.goto(`/deals/${deal1.id}`);
-  const item = cardTitled("Offene Aufgaben").getByRole("listitem").filter({ hasText: tasks.past });
-  await expect(item).toBeVisible();
-  await expect(item).toContainText(/\d{1,2}\.\d{1,2}\.\d{4}|überfällig/i, { timeout: 3_000 });
+  const card = cardTitled("Offene Aufgaben");
+  const past = card.getByRole("listitem").filter({ hasText: tasks.past });
+  const future = card.getByRole("listitem").filter({ hasText: tasks.future });
+  await expect(past).toBeVisible();
+  await expect(past).toContainText(`fällig ${await dueDateDe(tasks.past)}`);
+  await expect(past.getByText("überfällig", { exact: true })).toBeVisible();
+  await expect(future).toContainText(`fällig ${await dueDateDe(tasks.future)}`);
+  await expect(future.getByText("überfällig", { exact: true })).toHaveCount(0);
 });
 
 test("Aufgabenübersicht /tasks mit Filtern meine/alle/überfällig (#78)", async () => {
-  // #78 (open): there is no task overview; the dashboard tile is not a link.
-  test.fail();
+  // "Meine": tasks.future (ours) is assigned to the logged-in QA user.
+  const user = await db.user.findUnique({ where: { email: email! } });
+  expect(user, "QA user").not.toBeNull();
+  await db.task.updateMany({ where: { title: tasks.future }, data: { assignedToId: user!.id } });
+
   const res = await page.goto("/tasks");
   expect(res?.status()).toBe(200);
-  await expect(main().getByText(tasks.past)).toBeVisible({ timeout: 3_000 });
+  await expect(page.getByRole("heading", { name: "Aufgaben", level: 1 })).toBeVisible();
+  const item = (title: string) => main().getByRole("listitem").filter({ hasText: title });
+
+  // Default "Alle": both open tasks, overdue first, with marker, date and deal link.
+  await expect(page.getByRole("tab", { name: "Alle" })).toHaveAttribute("aria-selected", "true");
+  await expect(item(tasks.past)).toBeVisible();
+  await expect(item(tasks.future)).toBeVisible();
+  const titles = await main().getByRole("listitem").filter({ hasText: PREFIX }).allInnerTexts();
+  expect(titles.findIndex((t) => t.includes(tasks.past))).toBeLessThan(
+    titles.findIndex((t) => t.includes(tasks.future))
+  );
+  await expect(item(tasks.past)).toContainText(`fällig ${await dueDateDe(tasks.past)}`);
+  await expect(item(tasks.past).getByText("überfällig", { exact: true })).toBeVisible();
+  await expect(item(tasks.future).getByText("überfällig", { exact: true })).toHaveCount(0);
+  // Tasks done in the earlier test are hidden by default.
+  await expect(item(tasks.deal)).toHaveCount(0);
+  const dealLink = item(tasks.past).getByRole("link", { name: deal1.title, exact: true });
+  await expect(dealLink).toHaveAttribute("href", `/deals/${deal1.id}`);
+
+  // "Überfällig": only the past task.
+  await page.getByRole("tab", { name: "Überfällig" }).click();
+  await expect(page).toHaveURL(/[?&]filter=overdue/);
+  await expect(item(tasks.past)).toBeVisible();
+  await expect(item(tasks.future)).toHaveCount(0);
+
+  // "Meine": only the task assigned to the QA user.
+  await page.getByRole("tab", { name: "Meine" }).click();
+  await expect(page).toHaveURL(/[?&]filter=mine/);
+  await expect(item(tasks.future)).toBeVisible();
+  await expect(item(tasks.past)).toHaveCount(0);
+
+  // Filter survives a reload (URL state).
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Meine" })).toHaveAttribute("aria-selected", "true");
+  await expect(item(tasks.future)).toBeVisible();
+
+  // "Alle" again, then the deal link leads to the deal.
+  await page.getByRole("tab", { name: "Alle" }).click();
+  await expect(item(tasks.future)).toBeVisible();
+  await expect(item(tasks.past)).toBeVisible();
+  await item(tasks.past).getByRole("link", { name: deal1.title, exact: true }).click();
+  await page.waitForURL((url) => url.pathname === `/deals/${deal1.id}`);
+  await expect(h1()).toHaveText(deal1.title);
+
+  // Check off from the list → gone from the open list, persisted.
+  await page.goto("/tasks");
+  await item(tasks.past).getByRole("checkbox", { name: `„${tasks.past}“ erledigt` }).click();
+  await expect(item(tasks.past)).toHaveCount(0);
+  await expect.poll(async () => (await db.task.findFirst({ where: { title: tasks.past } }))?.done).toBe(true);
+  await page.reload();
+  await expect(item(tasks.future)).toBeVisible();
+  await expect(item(tasks.past)).toHaveCount(0);
+
+  // "Erledigte anzeigen": shown as done, no overdue marker; reopen it so
+  // the dashboard delta below still counts two open tasks.
+  await page.getByRole("switch", { name: "Erledigte anzeigen" }).click();
+  await expect(page).toHaveURL(/[?&]done=1/);
+  const checkbox = item(tasks.past).getByRole("checkbox", { name: `„${tasks.past}“ erledigt` });
+  await expect(checkbox).toBeChecked();
+  await expect(item(tasks.past).getByText("überfällig", { exact: true })).toHaveCount(0);
+  await expect(item(tasks.deal)).toBeVisible();
+  await checkbox.click();
+  await expect(checkbox).not.toBeChecked();
+  await expect.poll(async () => (await db.task.findFirst({ where: { title: tasks.past } }))?.done).toBe(false);
+  await page.reload();
+  await expect(item(tasks.past).getByText("überfällig", { exact: true })).toBeVisible();
+
+  // Mobile 390 px: no horizontal overflow (page and <main>).
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.goto("/tasks");
+    await expect(item(tasks.past)).toBeVisible();
+    const overflow = await page.evaluate(() =>
+      Math.max(
+        ...[document.documentElement, document.querySelector("main")].map((el) =>
+          el ? el.scrollWidth - el.clientWidth : 0
+        )
+      )
+    );
+    expect(overflow, "horizontal overflow at 390 px").toBeLessThanOrEqual(0);
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
 });
 
 // ---------------------------------------------------------------------------
