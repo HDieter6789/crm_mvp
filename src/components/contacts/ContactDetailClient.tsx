@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { DetailBreadcrumb } from "@/components/detail/DetailBreadcrumb";
 import { DetailSkeleton } from "@/components/detail/DetailSkeleton";
 import { InfoRow } from "@/components/detail/InfoRow";
+import { STAGE_LABELS, formatCurrency } from "@/components/deals/stages";
 import { CustomFieldsPanel } from "./CustomFieldsPanel";
 import { TasksList } from "./TasksList";
 import { ActivityTimeline } from "./ActivityTimeline";
@@ -40,7 +41,7 @@ export function ContactDetailClient({ personId }: { personId: string }) {
     <div>
       <DetailBreadcrumb parents={[{ label: "Kontakte", href: "/contacts" }]} current={name} />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_1fr]">
-        {/* Left pane: core fields, custom fields, open tasks */}
+        {/* Left pane: core fields, deals, custom fields, open tasks */}
         <div className="min-w-0 space-y-4">
           <Card>
             <CardHeader>
@@ -67,6 +68,34 @@ export function ContactDetailClient({ personId }: { personId: string }) {
               <InfoRow label="Lead Score">
                 <Badge variant="secondary">{p.leadScore}</Badge>
               </InfoRow>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Deals ({p.deals.length})</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {p.deals.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Keine Deals.</p>
+              ) : (
+                <ul className="space-y-2 text-sm">
+                  {p.deals.map((d) => (
+                    <li key={d.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                      <Link
+                        href={`/deals/${d.id}`}
+                        className="min-w-0 font-medium break-words underline-offset-4 hover:underline"
+                      >
+                        {d.title}
+                      </Link>
+                      <span className="flex items-center gap-2 text-muted-foreground">
+                        {formatCurrency(d.amount)}
+                        <Badge variant="outline">{STAGE_LABELS[d.stage]}</Badge>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </CardContent>
           </Card>
 
