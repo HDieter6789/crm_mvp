@@ -16,6 +16,7 @@ const NAV = [
   ["Smart Views", "/smart-views"],
   ["Kontakte", "/contacts"],
   ["Deals", "/deals"],
+  ["Aufgaben", "/tasks"],
   ["Sequenzen", "/sequences"],
   ["Workflows", "/workflows"],
   ["Datenmodell", "/settings/data-model"],
