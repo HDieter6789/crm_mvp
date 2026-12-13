@@ -603,7 +603,7 @@ test("1. Dashboard-Summe: 1e308 wird abgelehnt, Altdaten mit 1e308 führen nicht
   const ids: string[] = [];
   try {
     for (let i = 0; i < 2; i++) {
-      // CLOSED_WON directly via create: no workflow / webhook / ERP export runs on create.
+      // Rejected by the amount limit, so no workflow / webhook / ERP export runs (#106 would otherwise apply).
       const r = await createDeal({ title: `${PREFIX}-won-max-${i}`, amount: 1e308, stage: "CLOSED_WON", customFields: DM });
       const id = (r.data as { id?: string } | undefined)?.id;
       if (id) ids.push(id);
