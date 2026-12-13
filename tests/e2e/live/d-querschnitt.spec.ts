@@ -186,6 +186,10 @@ async function deleteNow(kind: "PERSON" | "COMPANY" | "DEAL", id: string) {
   created[kind].delete(id);
 }
 
+function formatMsg(res: TrpcResult) {
+  return (res.error?.message ?? "").slice(0, 160);
+}
+
 function note(type: string, description: string) {
   test.info().annotations.push({ type, description });
 }
@@ -512,8 +516,11 @@ const AMOUNT_CASES: AmountCase[] = [
   { label: "negativ (-1)", body: dealBody("-1"), expect: "4xx" },
   { label: "0", body: dealBody("0"), expect: "saved", stored: 0 },
   { label: "0.005", body: dealBody("0.005"), expect: "saved", stored: 0.005 },
-  { label: "1e15", body: dealBody("1e15"), expect: "either", stored: 1e15 },
-  { label: "1e308", body: dealBody("1e308"), expect: "either", stored: 1e308 },
+  // Upper bound DEAL_AMOUNT_MAX = 1e12 (#89).
+  { label: "1e12 (Obergrenze)", body: dealBody("1e12"), expect: "saved", stored: 1e12 },
+  { label: "1e12 + 0.01", body: dealBody("1000000000000.01"), expect: "4xx" },
+  { label: "1e15", body: dealBody("1e15"), expect: "4xx" },
+  { label: "1e308", body: dealBody("1e308"), expect: "4xx" },
   { label: "1e309 (JSON → Infinity)", body: dealBody("1e309"), expect: "4xx" },
   { label: "Infinity via superjson", body: dealBody('"Infinity"', ',"meta":{"values":{"amount":["number"]}}'), expect: "4xx" },
   { label: "-Infinity via superjson", body: dealBody('"-Infinity"', ',"meta":{"values":{"amount":["number"]}}'), expect: "4xx" },
@@ -548,6 +555,8 @@ test("1. UI: negativer Betrag im Deal-Dialog → saubere Fehlermeldung (kein Roh
   await page.getByRole("button", { name: "Neuer Deal" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Titel").fill(title);
+  // #89: the dialog shows the allowed range.
+  await expect(dialog.getByText("0 bis 1.000.000.000.000 €")).toBeVisible();
   await dialog.getByLabel("Betrag (€)").fill("-5");
   const response = page.waitForResponse((r) => r.url().includes("/api/trpc/deal.create"));
   await dialog.getByRole("button", { name: "Erstellen" }).click();
@@ -586,33 +595,50 @@ test("1. Pipeline (Kanban + Tabelle) und Dashboard nach den Beträgen: kein 5xx,
   expectClean();
 });
 
-test("1. Dashboard-Summe mit zwei gewonnenen 1e308-Deals (Float-Überlauf) → kein 5xx", async () => {
-  // BUG: Summe zweier zulässiger Beträge (z.number().nonnegative() ohne Obergrenze) läuft in
-  // PostgreSQL SUM(float8) über → dashboard.stats/Dashboard 500 für ALLE Benutzer.
-  // Erwartung: Obergrenze für amount (4xx beim Anlegen) oder überlauffeste Summe, nie 5xx.
-  test.fail(true, "BUG: Dashboard 5xx bei Summenüberlauf amount (kein Max für Deal-Betrag)");
-  // CLOSED_WON directly via create: no workflow / webhook / ERP export runs on create.
+test("1. Dashboard-Summe: 1e308 wird abgelehnt, Altdaten mit 1e308 führen nicht zu 5xx (#89)", async () => {
+  // #89: amount hatte keine Obergrenze; zwei gewonnene 1e308-Deals ließen
+  // SUM(float8) überlaufen → dashboard.stats und /dashboard 500 für ALLE.
+  // Soll: create > 1e12 → 4xx; bereits gespeicherte Ausreißer (Altdaten, hier
+  // direkt per DB angelegt) werden in der Summe ignoriert, nie 5xx.
   const ids: string[] = [];
   try {
     for (let i = 0; i < 2; i++) {
+      // CLOSED_WON directly via create: no workflow / webhook / ERP export runs on create.
       const r = await createDeal({ title: `${PREFIX}-won-max-${i}`, amount: 1e308, stage: "CLOSED_WON", customFields: DM });
-      expect(r.status, r.text.slice(0, 300)).toBeLessThan(500);
       const id = (r.data as { id?: string } | undefined)?.id;
       if (id) ids.push(id);
+      note("behavior", `deal.create 1e308 CLOSED_WON: HTTP ${r.status} – ${formatMsg(r)}`);
+      expect.soft(r.status, r.text.slice(0, 300)).toBeGreaterThanOrEqual(400);
+      expect.soft(r.status, r.text.slice(0, 300)).toBeLessThan(500);
+      expect.soft(r.error?.message ?? "", "deutsche Meldung zur Obergrenze").toMatch(/1\.000\.000\.000\.000/);
+      expectNoLeak(r.text, "deal.create 1e308");
     }
-    note("behavior", `gewonnene 1e308-Deals angelegt: ${ids.length}`);
+    // Legacy rows from before the limit: written straight to the DB (QA prefix).
+    for (let i = 0; i < 2; i++) {
+      const legacy = await db.deal.create({
+        data: { title: `${PREFIX}-legacy-max-${i}`, amount: 1e308, stage: "CLOSED_WON" },
+        select: { id: true },
+      });
+      ids.push(legacy.id);
+      created.DEAL.add(legacy.id);
+    }
     const stats = await trpcGet("dashboard.stats");
-    note("behavior", `dashboard.stats: HTTP ${stats.status} ${stats.error?.message?.slice(0, 160) ?? ""}`);
+    note("behavior", `dashboard.stats: HTTP ${stats.status} ${stats.error?.message?.slice(0, 160) ?? JSON.stringify(stats.data)}`);
     const res = await page.goto("/dashboard");
     const pageText = await page.evaluate(() => document.body.innerText);
-    note("behavior", `/dashboard: HTTP ${res?.status()} – "${pageText.replace(/\s+/g, " ").slice(0, 160)}"`);
+    note("behavior", `/dashboard: HTTP ${res?.status()} – "${pageText.replace(/\s+/g, " ").slice(0, 200)}"`);
     expectNoLeak(stats.text, "dashboard.stats");
     expectNoLeak(pageText, "/dashboard");
-    expect(stats.status).toBeLessThan(500);
-    expect(res?.status()).toBeLessThan(500);
+    expect(stats.status, stats.text.slice(0, 300)).toBe(200);
+    const data = stats.data as { wonDealsAmount: number; wonDealsExcludedCount?: number };
+    expect(Number.isFinite(data.wonDealsAmount)).toBe(true);
+    expect(data.wonDealsAmount).toBeLessThan(1e300);
+    expect(data.wonDealsExcludedCount ?? 0).toBeGreaterThanOrEqual(2);
+    expect(res?.status()).toBe(200);
+    await expect(page.getByText("Gewonnen (Summe)")).toBeVisible();
     await expectSaneNumbers(page, "Dashboard");
   } finally {
-    // Remove at once — the overflow breaks the shared dashboard for everyone.
+    // Remove at once — without the fix the overflow breaks the shared dashboard for everyone.
     for (const id of ids) await deleteNow("DEAL", id);
   }
   expectClean();
