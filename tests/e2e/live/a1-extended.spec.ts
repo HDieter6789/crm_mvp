@@ -710,13 +710,14 @@ test("Neuer Deal direkt als 'Gewonnen' (UI) → Spalte Gewonnen, Detailseite", a
 });
 
 test("Deal direkt als 'Gewonnen' angelegt → closedAt + ERP-Export wie beim Stage-Wechsel", async () => {
-  // BUG (#106): deal.create kennt keinen CLOSED_WON-Pfad – closedAt bleibt leer, kein ERP-Export
-  // (und keine STATUS_CHANGED-Workflows). Seit #76 bietet der Dialog die Stage "Gewonnen" an.
-  test.fail();
+  // Regression #106: deal.create läuft durch dieselbe Abschluss-Logik wie der Stage-Wechsel
+  // (closedAt, ERP-Export, STATUS_CHANGED-Workflows; Details in deal-create-closed.spec.ts).
   await expect
     .poll(async () => (await db.deal.findUnique({ where: { id: deal2.id } }))?.closedAt ?? null, { timeout: 5_000 })
     .not.toBeNull();
   await expect.poll(() => db.erpExportLog.count({ where: { dealId: deal2.id } }), { timeout: 5_000 }).toBe(1);
+  await page.goto(`/deals/${deal2.id}`);
+  await expect(infoRow("Abgeschlossen am")).not.toHaveText("—");
 });
 
 test("Dritter Deal (tRPC, Lead) an Firma + zweiter Person → Spalte Lead", async () => {
